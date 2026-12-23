@@ -238,9 +238,7 @@ export class Session {
     const low = v3(b.tip.x, b.tip.y - b.rope, b.tip.z);
     const target = add(low, mul(b.dir, b.radius + 0.1));
     target.y = clamp(target.y + lift, b.radius, 34);
-    const a = b.angle;
-    this.sim.placeBall(target, dir, b.radius, b.mass, b.rope);
-    this.sim.setBallAngle(a);
+    this.sim.moveBall(target, dir);
   }
 
   swingBall(): boolean {

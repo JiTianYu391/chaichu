@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#23262a">
+  <meta name="description" content="经营一家拆除公司：看清承重结构，用大锤、破碎锤、铁球和定向爆破让楼自己塌下来。">
+  <title>拆除模拟器</title>
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <style>
+    html,body{margin:0;height:100%;background:#23262a;color:#f4f0e6;overflow:hidden}
+    #view{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none}
+    #load{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;background:#23262a;font:16px/1.6 "PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;z-index:9}
+    #load i{width:180px;height:12px;border-radius:3px;background:repeating-linear-gradient(-45deg,#f4c021 0 14px,#2f3338 14px 28px);background-size:200% 100%;animation:s 1.1s linear infinite}
+    @keyframes s{to{background-position:39.6px 0}}
+  </style>
+</head>
+<body>
+  <canvas id="view" tabindex="0" aria-label="拆除现场"></canvas>
+  <div id="ui"></div>
+  <div id="load"><i></i><p>正在装车</p></div>
+  <noscript><p style="padding:2em">需要启用 JavaScript 才能运行。</p></noscript>
+  <script type="module" src="./src/main.ts"></script>
+</body>
+</html>

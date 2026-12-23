@@ -74,6 +74,8 @@ export interface Body {
   press: number;
   /** 本 tick 因接触损失的速度（m/s），即实际受到的冲量 / 质量 */
   dv: number;
+  /** 定向倾倒初期绕残余支承边缘转动的塑性铰 */
+  hinge: { joint: RAPIER_NS.ImpulseJoint; at: V3; dir: V3; until: number } | null;
 }
 
 export interface Member {
@@ -98,6 +100,8 @@ export interface Member {
 
 export interface Joint {
   id: number;
+  /** 因超载断裂的 tick；被工具拆掉的为 -1 */
+  failed: number;
   def: JointDef;
   health: number;
   alive: boolean;
@@ -210,9 +214,12 @@ export class Simulation {
   private rng: Rng;
   private ropeJoint: RAPIER_NS.ImpulseJoint | null = null;
   private anchor: RAPIER_NS.RigidBody | null = null;
+  /** 塑性铰的固定端（原点处的固定刚体） */
+  private pivot: RAPIER_NS.RigidBody;
   private nextPiece = 0;
   private nextBody = 0;
   private nextCharge = 1;
+  private lastBlast = -1000;
   private awake = 0;
   private pendingBlast: { pos: V3; power: number; tick: number }[] = [];
   private st: JointStress = { N: 0, V: 0, M: 0, util: 0, mode: 'compression' };
@@ -226,6 +233,7 @@ export class Simulation {
     this.events = new R.EventQueue(true);
     const gh = opt.groundHalf ?? 120;
     const gb = this.world.createRigidBody(R.RigidBodyDesc.fixed());
+    this.pivot = gb;
     this.world.createCollider(R.ColliderDesc.cuboid(gh, 1, gh).setTranslation(0, -1, 0).setFriction(0.8), gb);
 
     const groups = [...new Set(bp.members.map((m) => m.group))];
@@ -244,7 +252,7 @@ export class Simulation {
       this.members.push(m);
     });
     bp.joints.forEach((def, id) => {
-      this.joints.push({ id, def: { ...def }, health: 1, alive: true, util: 0 });
+      this.joints.push({ id, def: { ...def }, health: 1, alive: true, util: 0, failed: -1 });
       this.members[def.a].joints.push(id);
       if (def.b >= 0) this.members[def.b].joints.push(id);
     });
@@ -267,7 +275,7 @@ export class Simulation {
       id: this.nextBody++, rb, dynamic, pieces: [], mass: 0,
       p: v3(p.x, p.y, p.z), q: { ...q }, pp: v3(p.x, p.y, p.z), pq: { ...q },
       lv: v3(), av: v3(), awake: dynamic, still: 0, supports: new Map(), dirty: false,
-      rest: null, restDone: false, isBall: false, isVehicle: false, item: null, born: this.tick, calm: false, nudges: 0, press: 0, dv: 0,
+      rest: null, restDone: false, isBall: false, isVehicle: false, item: null, born: this.tick, calm: false, nudges: 0, press: 0, dv: 0, hinge: null,
     };
     this.bodies.push(b);
     return b;
@@ -559,6 +567,8 @@ export class Simulation {
     }
     this.peakUtil = max;
     if (max <= 1 || !this.disturbed) return;
+    // 结构响应远慢于起爆间隔：同一组药包响完再判断超载，毫秒差不会决定倒向
+    if (this.tick - this.lastBlast < 12) { sys.stiffDirty = true; return; }
     // 只处理最危险的一小批，其余等荷载重新分配后再判断：
     // 先断的地方卸载，其他部位往往因此保住，上部得以成块下落
     const hot: number[] = [];
@@ -587,7 +597,7 @@ export class Simulation {
         J.health -= 0.3 + 0.9 * over;
       }
       this.fx.push({ t: 'crack', pos: J.def.p, mat: this.members[J.def.a].def.mat, util: util[k] });
-      if (J.health <= 0.1) this.breakJoint(J);
+      if (J.health <= 0.1) { J.failed = this.tick; this.breakJoint(J); }
       sys.stiffDirty = true;
     }
   }
@@ -632,6 +642,63 @@ export class Simulation {
       const b = this.spawnBody(pcs, v3(), v3());
       for (const id of comp) { this.members[id].state = 'loose'; this.members[id].util = 0; }
       if (b.mass > 1500) this.fx.push({ t: 'collapse', pos: b.p, mass: b.mass });
+      if (b.mass > 3000) this.hingeTopple(b, comp);
+    }
+  }
+
+  /**
+   * 定向倾倒：高耸结构（筒壁、钢支腿）被切掉一侧后，剩余支承先屈服再断开，
+   * 屈服处像铰链一样让上部绕支承边缘转过去。这里用超载断开的支承点求出铰线：
+   * 倒向 = 残余支承中心指向重心的方向，铰线过该方向上最靠前的支承点。
+   * 重心仍在支承范围内（四周一起压坏）则没有铰，直接下坐。
+   */
+  private hingeTopple(b: Body, comp: number[]): void {
+    const inside = new Set(comp);
+    const slim = (m: Member): boolean => m.def.kind === 'ring' || m.def.kind === 'leg';
+    const ps: { p: V3; J: JointDef }[] = [];
+    for (const id of comp) {
+      for (const jid of this.members[id].joints) {
+        const J = this.joints[jid];
+        if (J.failed < 0 || this.tick - J.failed > 240 || Math.abs(J.def.n.y) < 0.7) continue;
+        const o = J.def.a === id ? J.def.b : J.def.a;
+        // 已被工具削弱过的那几根先失效，算不上支承
+        const sup = slim(this.members[id]) ? this.members[id] : o >= 0 && slim(this.members[o]) ? this.members[o] : null;
+        if (!sup || sup.integrity < 0.74) continue;
+        if (o >= 0 && (inside.has(o) || this.members[o].state !== 'attached' || this.members[o].def.pos.y > this.members[id].def.pos.y)) continue;
+        // 悬在旁边、脚下已经没有东西的残块不算支承
+        if (o >= 0 && !this.members[o].joints.some((k) => { const Q = this.joints[k]; const u = Q.def.a === o ? Q.def.b : Q.def.a; return Q.alive && Math.abs(Q.def.n.y) > 0.7 && (u < 0 || this.members[u].def.pos.y < this.members[o].def.pos.y); })) continue;
+        ps.push({ p: J.def.p, J: J.def });
+      }
+    }
+    if (ps.length === 0) return;
+    const c = b.p;
+    const m = mul(ps.reduce((s, o) => add(s, o.p), v3()), 1 / ps.length);
+    const e = v3(c.x - m.x, 0, c.z - m.z);
+    if (len(e) < 0.2) return;
+    const d = norm(e);
+    // 铰线落在支承截面的前缘：落在截面中心的话，前半边会顶住地面，把结构夹死
+    let edge = -Infinity, y = 0;
+    for (const { p, J } of ps) {
+      const x = dot(sub(p, m), d) + 0.5 * (J.w * Math.abs(dot(J.t1, d)) + J.h * Math.abs(dot(J.t2, d))) + 0.03;
+      if (x > edge) { edge = x; y = p.y; }
+    }
+    if (dot(sub(c, m), d) < edge - 0.1) return;
+    const q = add(m, mul(d, edge));
+    const at = v3(q.x, y, q.z);
+    const axis = cross(v3(0, 1, 0), d);
+    const R = this.R;
+    const joint = this.world.createImpulseJoint(R.JointData.revolute(at, sub(at, c), axis), this.pivot, b.rb, true);
+    b.rb.setAngvel(mul(axis, 0.06), true);
+    b.hinge = { joint, at, dir: d, until: this.tick + 900 };
+  }
+
+  private updateHinges(): void {
+    for (const b of this.bodies) {
+      if (!b.hinge) continue;
+      const tilt = Math.acos(clamp(qRot(b.q, v3(0, 1, 0)).y, -1, 1));
+      if (tilt < 0.34 && this.tick < b.hinge.until) continue;
+      this.world.removeImpulseJoint(b.hinge.joint, true);
+      b.hinge = null;
     }
   }
 
@@ -834,7 +901,7 @@ export class Simulation {
   }
 
   private newJoint(def: JointDef, health: number): void {
-    const J: Joint = { id: this.joints.length, def, health, alive: true, util: 0 };
+    const J: Joint = { id: this.joints.length, def, health, alive: true, util: 0, failed: -1 };
     this.joints.push(J);
     this.members[def.a].joints.push(J.id);
     if (def.b >= 0) this.members[def.b].joints.push(J.id);
@@ -974,6 +1041,16 @@ export class Simulation {
     this.ropeJoint = null;
   }
 
+  /** 蓄势阶段平移 / 转向吊车，不重建刚体 */
+  moveBall(target: V3, dir: V3): void {
+    const b = this.ball;
+    if (!b || b.mode !== 'hold') return;
+    b.dir = norm(v3(dir.x, 0, dir.z));
+    const low = sub(target, mul(b.dir, b.radius + 0.1));
+    b.tip = v3(low.x, Math.max(b.radius + 0.15, low.y) + b.rope, low.z);
+    this.anchor!.setTranslation(b.tip, true);
+  }
+
   /** 蓄力：设置后拉角度（弧度） */
   setBallAngle(a: number): void {
     if (this.ball?.mode === 'hold') this.ball.angle = clamp(a, 0, 1.35);
@@ -1109,6 +1186,7 @@ export class Simulation {
   /** 虚构的爆破伤害模型：伤害随距离线性衰减，仅为游戏数值 */
   private explode(pos: V3, power: number, host: Member | null): void {
     this.disturbed = true;
+    this.lastBlast = this.tick;
     const R = 1.3 + 0.55 * power;
     const P = 1.5 + 1.3 * power;
     this.fx.push({ t: 'explosion', pos, power });
@@ -1116,7 +1194,9 @@ export class Simulation {
     for (const m of near) {
       const d = m === host ? 0 : this.boxDist(m.piece, pos);
       if (d > R) continue;
-      const fall = m === host ? 1 : 0.55 * (1 - d / R);
+      // 高耸结构的定向爆破靠未装药的一侧当铰链，波及要小
+      const spare = m.def.kind === 'ring' || m.def.kind === 'leg' ? 0.4 : 1;
+      const fall = m === host ? 1 : 0.55 * spare * (1 - d / R);
       const dir = norm(sub(this.piecePos(m.piece), pos));
       const r = 0.45 + 0.28 * power;
       const at = m === host ? pos : this.closest(m.piece, pos);
@@ -1179,6 +1259,7 @@ export class Simulation {
     this.world.step(this.events);
     const t2 = performance.now();
     this.sync();
+    this.updateHinges();
     this.processContacts();
     this.analyseResting();
     const t3 = performance.now();
@@ -1334,9 +1415,9 @@ export class Simulation {
         // 动态块按自身实际损失的动量计，静态构件按撞来物体的动量计
         // 大块结构即使缓慢压上去，也要看接触处撑不撑得住
         const bulky = pc.body.dynamic && pc.body.pieces.length > 12 && brittle(pc);
-        const g = mul(f, pc.body.dynamic ? (bulky ? 1 : fast) : shock);
+        const g = mul(f, pc.body.dynamic ? (bulky || pc.body.hinge ? 1 : fast) : shock);
         if (pc.body.dynamic) {
-          if (fast <= 0 && !bulky) return;
+          if (fast <= 0 && !bulky && !pc.body.hinge) return;
           const l = onDyn.get(pc.body);
           const h = { pc, f: g, other: other ?? null };
           if (l) l.push(h); else onDyn.set(pc.body, [h]);
@@ -1413,6 +1494,22 @@ export class Simulation {
    * 连接的承载力之和就在这里断开。
    */
   private impactLoose(b: Body, hits: { pc: Piece; f: V3; other: Piece | null }[], through: boolean): void {
+    if (b.hinge) {
+      // 铰转阶段：铰线附近的接触就是支承反力，不当作撞击；
+      // 倒向一侧若有断腿残桩顶住，两头都没有连接，会被整座结构的重量压弯
+      const g = b.hinge;
+      let far = false;
+      for (const h of hits) {
+        if (dot(sub(this.piecePos(h.pc), g.at), g.dir) < 0.8) continue;
+        far = true;
+        if (len(h.f) < b.mass * 0.4) continue;
+        const o = h.other?.member;
+        if (o && o.def.group === h.pc.group && o.state !== 'gone' && o.state !== 'split') this.hurt(o, 0.2, 'load');
+        const m = h.pc.member;
+        if (m && this.piecePos(h.pc).y < g.at.y + 4 && m.state === 'loose') this.hurt(m, 0.12, 'load');
+      }
+      if (!far) return;
+    }
     const W = b.mass * 9.81;
     let tot = v3();
     const per = new Map<Piece, V3>();

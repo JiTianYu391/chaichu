@@ -10,7 +10,7 @@ export interface Mood {
 export const MOODS: Record<LevelDef['time'], Mood> = {
   morning: { top: 0x5fa8d8, horizon: 0xf4e4c8, sun: 0xfff0d2, sunPower: 2.7, dir: [-0.55, 0.8, 0.5], hemiSky: 0xd4e8f5, hemiGround: 0x9c8b6e, hemi: 1.15, fogNear: 60, fogFar: 230, night: 0 },
   noon: { top: 0x3f8fd2, horizon: 0xd9edf4, sun: 0xffffff, sunPower: 2.9, dir: [0.4, 1, 0.45], hemiSky: 0xdceefa, hemiGround: 0xa39a84, hemi: 1.2, fogNear: 70, fogFar: 250, night: 0 },
-  dusk: { top: 0x47548f, horizon: 0xf7a36a, sun: 0xffb478, sunPower: 2.6, dir: [-0.75, 0.5, 0.55], hemiSky: 0xb9b4d8, hemiGround: 0x8f6e5a, hemi: 1.1, fogNear: 55, fogFar: 220, night: 0.8 },
+  dusk: { top: 0x5a6fae, horizon: 0xffc08a, sun: 0xffc58a, sunPower: 3.6, dir: [-0.6, 0.62, 0.7], hemiSky: 0xe2dcf4, hemiGround: 0xc09a80, hemi: 1.95, fogNear: 60, fogFar: 240, night: 0.7 },
   overcast: { top: 0x8497a3, horizon: 0xd8dddc, sun: 0xf0f2ee, sunPower: 1.7, dir: [0.35, 1, 0.5], hemiSky: 0xdfe6ea, hemiGround: 0x8d8c7e, hemi: 1.5, fogNear: 45, fogFar: 190, night: 0.25 },
 };
 
@@ -18,7 +18,7 @@ const GROUND: Record<LevelDef['theme'], { base: number; pad: number; tree: numbe
   village: { base: 0x8fae62, pad: 0xc7ab7c, tree: 0x5c8f4a },
   lot: { base: 0xa9a48f, pad: 0x8d8f90, tree: 0x7c9a58 },
   city: { base: 0x9ba19b, pad: 0xb2aca0, tree: 0x618f5a },
-  works: { base: 0xa39a7c, pad: 0xb7a47e, tree: 0x72884e },
+  works: { base: 0xaaa588, pad: 0xc6b590, tree: 0x72884e },
 };
 
 function skyDome(m: Mood): THREE.Mesh {
@@ -155,8 +155,7 @@ export function buildScenery(level: LevelDef, u: PieceUniforms, detail: 'low' | 
     const far = Math.hypot(x, z) / 100;
     const h = level.theme === 'city' ? rng.range(9, 20) + far * rng.range(0, 34) : level.theme === 'lot' ? rng.range(5, 15) : rng.range(3.4, 7);
     blocks.setMatrixAt(i, m.compose(new THREE.Vector3(x, h / 2, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.round(rng.range(0, 3)) * (Math.PI / 2)), new THREE.Vector3(w, h, d)));
-    // 高楼按层重复窗户：墙面按 1.7 m 开间，skin=2 用幕墙格
-    data.set([h > 8 ? 24 : 16, 0, -1, rng.next()], i * 4);
+    data.set([36, 0, -1, rng.next()], i * 4); // skin 3：远景立面，按层高排窗
     blocks.setColorAt(i, c.setHex(pal[Math.floor(rng.range(0, pal.length))]));
   }
   blocks.receiveShadow = false;

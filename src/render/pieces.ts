@@ -95,6 +95,13 @@ const FRAG_BODY = /* glsl */ `
       col = g;
     }
   }
+  if (skin > 2.5 && side) { // 远景立面：低对比的窗带，少量亮灯
+    vec2 p = vec2(2.3, 3.1); vec2 q = vec2((uv.x + ex.x) / p.x, (uv.y + ex.y) / p.y); vec2 f = fract(q); vec2 id = floor(q);
+    float w = step(0.2, f.x) * step(f.x, 0.8) * step(0.3, f.y) * step(f.y, 0.78);
+    float r = h21(id + floor(seed * 77.0));
+    vec3 g = mix(col * 0.62 + vec3(0.02, 0.05, 0.08), vec3(1.0, 0.82, 0.5), step(0.86, r) * uNight * 0.85);
+    col = mix(col, g, w);
+  }
   // 棱边提亮，让构件轮廓清楚
   float e = min(ex.x - abs(uv.x), ex.y - abs(uv.y));
   if (min(ex.x, ex.y) > 0.05) col *= 1.0 + 0.12 * smoothstep(0.045, 0.0, e);

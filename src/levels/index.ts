@@ -100,7 +100,7 @@ export const LEVELS: LevelDef[] = [
   {
     id: 'watertower', name: '东厂水塔', tag: '水塔', client: '苏见山', theme: 'works', time: 'overcast',
     brief: '水样有问题，塔必须拆，但塔底管网要留着取证。西边是泵房，南边是温室，只有东边是空地：让它往东倒。',
-    tip: '六条钢腿里，哪一侧先断，塔就往哪一侧倒。',
+    tip: '东侧有三条钢腿。三条都断了，塔就绕着西边的柱脚朝东躺下；只断靠边的一两条，它会歪向南边或北边。',
     build: waterTower, fee: 7200, alarm: 100, lateFee: 30, neighborCost: 5000,
     zone: { cx: 10.5, cz: 0, hx: 10.5, hz: 8 },
     goals: [

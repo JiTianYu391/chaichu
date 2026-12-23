@@ -151,12 +151,13 @@ export function waterTower(): Built {
   }
   // 西侧泵房与南侧温室不能砸
   block(bp, { x: -10.5, z: 0, w: 5, d: 6, floors: 1, h: 3, mat: 'brick', tint: 0xcfa98a, group: 'pump' });
-  block(bp, { x: 0, z: 11, w: 9, d: 5, floors: 1, h: 2.8, mat: 'panel', tint: 0xdfe8dc, group: 'green' });
+  block(bp, { x: 0, z: 12.4, w: 9, d: 5, floors: 1, h: 2.8, mat: 'panel', tint: 0xdfe8dc, group: 'green' });
   // 东侧三条腿：正东一条，两侧各一条
   const east = legs[0].filter((_, i) => Math.cos(ang(i)) > 0.2);
   return {
     bp, key: east, minor: [braces[12], braces[14]],
-    targets: { 'ground-leg': 0.4, 'leg-leg': 0.4 },
+    // 支腿根部最弱，其余部位更强：切断东侧支腿后沿柱脚整体转倒，而不是水箱先从平台上滑落
+    targets: { 'ground-leg': 0.4, 'leg-leg': 0.06, 'leg-slab': 0.06 },
     fixed: { 'beam-leg': 0.015, 'brace-leg': 0.015, 'slab-tank': 0.3, 'tank-tank': 0.3, 'roof-tank': 0.3 },
   };
 }

@@ -206,6 +206,15 @@ export class Effects {
     }
   }
 
+  /** 贴地向外翻滚的尘浪 */
+  roll(p: V3, mat: string, k: number): void {
+    this.c.setHex(DUST[mat] ?? DUST.concrete);
+    for (let i = this.n(1.5 + k * 3); i > 0; i--) {
+      const a = rnd(0, 6.283), v = rnd(1.5, 4) * (0.6 + k * 0.5);
+      this.dust.emit({ x: p.x + Math.cos(a) * 0.6, y: rnd(0.3, 1), z: p.z + Math.sin(a) * 0.6 }, { x: Math.cos(a) * v, y: rnd(0.2, 1.3), z: Math.sin(a) * v }, rnd(2.4, 5), rnd(1, 1.8), rnd(3.4, 6.2) * (0.7 + k * 0.25), rnd(0.32, 0.55), this.c.clone().multiplyScalar(rnd(0.9, 1.06)));
+    }
+  }
+
   debris(p: V3, color: number, count: number, speed: number, size: number, dir?: V3): void {
     this.c.setHex(color);
     for (let i = this.n(count); i > 0; i--) {
