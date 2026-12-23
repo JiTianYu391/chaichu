@@ -18,7 +18,7 @@ export function brickHouse(): Built {
   const front = pierWall(bp, 'x', Z, -X, X, H, t, 'brick', [
     { from: -2.4, to: -1.0, sill: 0.9 }, { from: 0.1, to: 1.2, sill: 0 }, { from: 1.9, to: 2.7, sill: 0.9 },
   ]);
-  pierWall(bp, 'x', -Z, -X, X, H, t, 'brick', [
+  const back = pierWall(bp, 'x', -Z, -X, X, H, t, 'brick', [
     { from: -2.2, to: -0.7, sill: 0.9 }, { from: 0.7, to: 2.2, sill: 0.9 },
   ]);
   const zi = Z - t / 2;
@@ -52,7 +52,7 @@ export function brickHouse(): Built {
   }
   gableRoof(bp, 0, 0, X * 2 + 0.5, Z * 2, H + rb, 1.5, [...rf, ...rk, ...rl, ...rr, joists[1]], 4);
   return {
-    bp, key: [front[1], front[2], front[3]], minor: [p1, p2],
+    bp, key: [front[1], front[2], front[3], back[1]], minor: [p1, p2],
     targets: { 'ground-wall': 0.3, 'beam-wall': 0.3, 'wall-wall': 0.3, 'ring-ring': 0.35 },
   };
 }
@@ -170,16 +170,16 @@ export function chimney(): Built {
     const r = R(k), seg = 2 * r * Math.tan(Math.PI / N);
     const band = k >= rings - 4 && (k - rings) % 2 === 0;
     for (let i = 0; i < N; i++) {
-      const a = (Math.PI * 2 * i) / N;
+      const a = (Math.PI * 2 * (i + 0.5)) / N;
       const c = polar(r, a, rh * (k + 0.5));
       const id = bp.box('ring', 'brick', c.x, c.y, c.z, t, rh, seg, { q: yaw(-a), tint: band ? 0xe8e2d6 : k % 2 ? 0xb9593c : 0xc16445 });
       ids[k].push(id);
       const p = v3(c.x, rh * k, c.z);
       if (k === 0) bp.connect(id, -1, p, v3(0, -1, 0), t, seg, { t1: polar(1, a, 0) });
-      else bp.connect(ids[k - 1][i], id, p, v3(0, 1, 0), t, seg, { t1: polar(1, a, 0) });
+      else bp.connect(ids[k - 1][i], id, p, v3(0, 1, 0), t, seg, { t1: polar(1, a, 0), ...(k === 1 ? { cls: 'main:base-seam' } : {}) });
     }
     for (let i = 0; i < N; i++) {
-      const a = (Math.PI * 2 * (i + 0.5)) / N;
+      const a = (Math.PI * 2 * (i + 1)) / N;
       const p = polar(r / Math.cos(Math.PI / N), a, rh * (k + 0.5));
       bp.connect(ids[k][i], ids[k][(i + 1) % N], p, polar(1, a + Math.PI / 2, 0), rh, t, { t1: v3(0, 1, 0), cls: 'main:hoop' });
     }
@@ -187,11 +187,13 @@ export function chimney(): Built {
   block(bp, { x: -11, z: 0, w: 6, d: 7, floors: 2, h: 3, mat: 'brick', tint: 0xd8b48c, group: 'west' });
   block(bp, { x: 0, z: -11.5, w: 8, d: 5, floors: 2, h: 3, mat: 'panel', tint: 0xc9d3dc, group: 'northside' });
   block(bp, { x: 0, z: 11.5, w: 8, d: 5, floors: 1, h: 3.2, mat: 'brick', tint: 0xcf9f7a, group: 'south' });
-  // 东侧半圈（缺口位置）
-  const east = ids[0].filter((_, i) => Math.cos((Math.PI * 2 * i) / N) > 0.25);
+  // 东侧六块（缺口位置）：全部去掉后支撑边缘退到重心后方约 0.6 m，必然向东倾倒
+  const east = ids[0].filter((_, i) => Math.cos((Math.PI * 2 * (i + 0.5)) / N) > -0.1);
   return {
     bp, key: east, minor: [ids[rings - 1][3]],
-    targets: { 'ground-ring': 0.2, 'ring-ring': 0.2 }, fixed: { hoop: 0.5 },
+    // 底圈上沿的砖缝承受全部自重与倾覆弯矩，是最先开裂的薄弱面；
+    // 上部筒身有环向钢箍，基础有锚固，都更强。底圈开缺口后就沿这道缝整体倾倒
+    targets: { 'base-seam': 0.2 }, fixed: { 'ground-ring': 8, 'ring-ring': 1, hoop: 1, mono: 4 },
   };
 }
 

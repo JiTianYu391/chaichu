@@ -62,10 +62,18 @@ export interface Body {
   rest: StaticSystem | null;
   restDone: boolean;
   isBall: boolean;
+  /** 车辆：撞击按工具处理 */
+  isVehicle: boolean;
+  /** 可拾取物品 */
+  item: string | null;
   born: number;
   calm: boolean;
   /** 已施加的失稳扰动次数 */
   nudges: number;
+  /** 平滑后的接触力合计（N），判断是否正被重物压着 */
+  press: number;
+  /** 本 tick 因接触损失的速度（m/s），即实际受到的冲量 / 质量 */
+  dv: number;
 }
 
 export interface Member {
@@ -259,7 +267,7 @@ export class Simulation {
       id: this.nextBody++, rb, dynamic, pieces: [], mass: 0,
       p: v3(p.x, p.y, p.z), q: { ...q }, pp: v3(p.x, p.y, p.z), pq: { ...q },
       lv: v3(), av: v3(), awake: dynamic, still: 0, supports: new Map(), dirty: false,
-      rest: null, restDone: false, isBall: false, born: this.tick, calm: false, nudges: 0,
+      rest: null, restDone: false, isBall: false, isVehicle: false, item: null, born: this.tick, calm: false, nudges: 0, press: 0, dv: 0,
     };
     this.bodies.push(b);
     return b;
@@ -279,13 +287,15 @@ export class Simulation {
   private attach(pc: Piece, body: Body, lp: V3, lq: Q4): void {
     const R = this.R;
     const m = pc.member?.def.kind === 'ring' ? 0.04 : MARGIN;
+    // 竖向几乎不留缝：否则上部脱离时会先自由落下几厘米，把本该当支点的墙墩砸碎
+    const my = pc.member?.def.kind === 'ring' ? 0.006 : MARGIN;
     const h = pc.half;
     // 碰撞盒略缩小，保证相邻构件脱离时不会互相弹开
     const trim = Math.min(pc.member?.def.trimTop ?? 0, h.y) / 2;
     const c = trim ? sub(lp, qRot(lq, v3(0, trim, 0))) : lp;
     const tp = pc.member?.def.trimPlan ?? 0;
     const plan = (e: number): number => Math.max(0.02, e - (e > 0.9 ? Math.max(m, tp) : m));
-    const desc = R.ColliderDesc.cuboid(plan(h.x), Math.max(0.02, h.y - trim - m), plan(h.z))
+    const desc = R.ColliderDesc.cuboid(plan(h.x), Math.max(0.02, h.y - trim - my), plan(h.z))
       .setTranslation(c.x, c.y, c.z)
       .setRotation(lq)
       .setMass(pc.mass)
@@ -549,10 +559,16 @@ export class Simulation {
     }
     this.peakUtil = max;
     if (max <= 1 || !this.disturbed) return;
-    // 只处理最危险的一批，其余等荷载重新分配后再判断
-    const cut = Math.max(1, Math.min(1.8, max * 0.55));
-    for (let k = 0; k < load.nj; k++) {
-      if (util[k] <= cut) continue;
+    // 只处理最危险的一小批，其余等荷载重新分配后再判断：
+    // 先断的地方卸载，其他部位往往因此保住，上部得以成块下落
+    const hot: number[] = [];
+    for (let k = 0; k < load.nj; k++) if (util[k] > 1) hot.push(k);
+    hot.sort((a, b) => util[b] - util[a]);
+    // 受力并列的一起断，否则对称结构会被舍入误差带偏方向
+    let n = Math.min(hot.length, Math.max(4, Math.ceil(hot.length * 0.12)));
+    while (n < hot.length && util[hot[n]] > util[hot[n - 1]] * 0.93) n++;
+    hot.length = n;
+    for (const k of hot) {
       const jid = sys.jointIds[k];
       if (jid < 0) continue;
       const J = this.joints[jid];
@@ -712,7 +728,7 @@ export class Simulation {
       if (hi > H[a] - sliver) hi = H[a];
       return [lo, hi];
     };
-    const [u0, u1] = span(u, radius, 0.28);
+    const [u0, u1] = span(u, radius, m.def.kind === 'ring' ? 0.5 : 0.28);
     const [v0, v1] = sh.kind === 'plate' ? span(v, radius * 1.15, 0.38) : [-H[v], H[v]];
     type Box = { lo: number[]; hi: number[] };
     const mk = (a0: number, a1: number, b0: number, b1: number): Box => {
@@ -889,11 +905,11 @@ export class Simulation {
   // ───────────── 工具接口 ─────────────
 
   /** 射线拾取 */
-  pick(o: V3, d: V3, maxDist = 400): { piece: Piece; point: V3; normal: V3 } | null {
+  pick(o: V3, d: V3, maxDist = 400, items = false): { piece: Piece; point: V3; normal: V3 } | null {
     const dir = norm(d);
     const hit = this.world.castRayAndGetNormal(
       new this.R.Ray(o, dir), maxDist, true, undefined, undefined, undefined, undefined,
-      (c) => { const p = this.byCollider.get(c.handle); return !!p && !p.body.isBall; },
+      (c) => { const p = this.byCollider.get(c.handle); return !!p && !p.body.isBall && !p.body.isVehicle && (items || !p.body.item); },
     );
     if (!hit) return null;
     const piece = this.byCollider.get(hit.collider.handle);
@@ -1000,6 +1016,59 @@ export class Simulation {
     this.ball = null;
   }
 
+  // 物品与车辆 ---------------------------------------------------------
+
+  /** 放一个可拾取的小箱子；会随楼板一起掉落 */
+  addItem(id: string, pos: V3): Body {
+    const R = this.R;
+    const h = 0.2;
+    const body = this.makeBody(R.RigidBodyDesc.dynamic().setTranslation(pos.x, pos.y, pos.z).setLinearDamping(0.4).setAngularDamping(1).setSleeping(true), true);
+    body.item = id;
+    const pc: Piece = {
+      id: this.nextPiece++, mat: 'wood', half: v3(h, h, h), chunk: false, member: null, group: 'item', body,
+      lp: v3(), lq: { x: 0, y: 0, z: 0, w: 1 }, collider: null, born: this.tick, dead: -1, seed: 0.5, mass: 12, skin: 'item',
+    };
+    pc.collider = this.world.createCollider(R.ColliderDesc.cuboid(h, h, h).setMass(12).setFriction(0.9), body.rb);
+    this.byCollider.set(pc.collider.handle, pc);
+    body.pieces.push(pc);
+    body.mass = 12;
+    this.pieces.push(pc);
+    return body;
+  }
+
+  takeItem(b: Body): void { this.killPiece(b.pieces[0]); }
+
+  /** 推土机：只允许偏航转动，铲刀在前（-Z） */
+  addVehicle(pos: V3, yaw: number, mass: number): Body {
+    const R = this.R;
+    const q = { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) };
+    const body = this.makeBody(R.RigidBodyDesc.dynamic().setTranslation(pos.x, pos.y, pos.z).setRotation(q).setCanSleep(false).enabledRotations(false, true, false).setCcdEnabled(true), true);
+    body.isVehicle = true;
+    const pc: Piece = {
+      id: this.nextPiece++, mat: 'steel', half: v3(1.15, 0.8, 1.7), chunk: false, member: null, group: 'tool', body,
+      lp: v3(), lq: { x: 0, y: 0, z: 0, w: 1 }, collider: null, born: this.tick, dead: -1, seed: 0, mass, skin: 'vehicle',
+    };
+    const ev = R.ActiveEvents.CONTACT_FORCE_EVENTS;
+    pc.collider = this.world.createCollider(R.ColliderDesc.cuboid(1.1, 0.65, 1.5).setTranslation(0, 1.05, 0.2).setMass(mass * 0.7).setFriction(0.1).setActiveEvents(ev).setContactForceEventThreshold(2500), body.rb);
+    const blade = this.world.createCollider(R.ColliderDesc.cuboid(1.35, 0.6, 0.18).setTranslation(0, 0.72, -1.95).setMass(mass * 0.3).setFriction(0.1).setActiveEvents(ev).setContactForceEventThreshold(2500), body.rb);
+    for (const [x, z] of [[-0.8, -1.2], [0.8, -1.2], [-0.8, 1.2], [0.8, 1.2]]) {
+      this.world.createCollider(R.ColliderDesc.ball(0.42).setTranslation(x, 0.42, z).setMass(1).setFriction(0), body.rb);
+    }
+    this.byCollider.set(pc.collider.handle, pc);
+    this.byCollider.set(blade.handle, pc);
+    body.pieces.push(pc);
+    body.mass = mass;
+    this.pieces.push(pc);
+    return body;
+  }
+
+  removeVehicle(b: Body): void {
+    for (const [h, pc] of [...this.byCollider]) if (pc.body === b) this.byCollider.delete(h);
+    b.pieces[0].dead = this.tick;
+    b.pieces[0].collider = null;
+    this.removeBody(b);
+  }
+
   // 爆破 ---------------------------------------------------------------
 
   addCharge(pc: Piece, point: V3, normal: V3, power: number, delay: number): Charge | null {
@@ -1074,7 +1143,7 @@ export class Simulation {
     this.pendingBlast = this.pendingBlast.filter((b) => b.tick > this.tick);
     for (const bl of now) {
       for (const b of this.bodies) {
-        if (!b.dynamic || b.isBall) continue;
+        if (!b.dynamic || b.isBall || b.isVehicle || b.item) continue;
         const d = sub(b.p, bl.pos);
         const l = len(d);
         const R = 4 + bl.power * 1.5;
@@ -1100,6 +1169,7 @@ export class Simulation {
       if (b.dirty) { b.dirty = false; this.splitLoose(b, null); }
     }
     this.applyBlasts();
+    this.reclaim();
     for (const b of this.bodies) {
       if (!b.dynamic || !b.awake) continue;
       b.lv = cp(b.rb.linvel());
@@ -1117,6 +1187,19 @@ export class Simulation {
     if (this.tick % 6 === 0) this.updateMetrics();
   }
 
+  /** 活动刚体接近上限时，把最小的碎块化为尘屑，为大块结构解体腾出预算 */
+  private reclaim(): void {
+    if (this.awake < this.maxAwake * 0.8 || this.tick % 3 !== 0) return;
+    let n = 0;
+    for (const b of [...this.bodies]) {
+      if (n >= 5) break;
+      const pc = b.pieces[0];
+      if (!b.dynamic || !b.awake || b.pieces.length !== 1 || pc.member || !pc.chunk || this.tick - b.born < 25) continue;
+      this.crumble(pc);
+      n++;
+    }
+  }
+
   private updateBallHold(): void {
     const b = this.ball;
     if (!b || b.mode !== 'hold') return;
@@ -1129,6 +1212,7 @@ export class Simulation {
   private sync(): void {
     let awake = 0;
     const dead: Body[] = [];
+    const buckled: Body[] = [];
     for (const b of this.bodies) {
       if (!b.dynamic) continue;
       const wasAwake = b.awake;
@@ -1141,18 +1225,23 @@ export class Simulation {
       if (b.awake) {
         awake++;
         const v = b.rb.linvel(), w = b.rb.angvel();
+        b.dv = Math.hypot(v.x - b.lv.x, v.y - b.lv.y + 9.81 * DT, v.z - b.lv.z);
         const sp = Math.hypot(v.x, v.y, v.z) + 0.5 * Math.hypot(w.x, w.y, w.z);
         if (sp < 0.15) b.still++;
         else { b.still = 0; if (sp > 0.4) { b.rest = null; b.restDone = false; } }
-        if (!b.isBall) {
+        if (!b.isBall && !b.isVehicle && !b.item) {
           // 重物不可能被接触瞬间弹飞：滤掉穿透修正造成的向上速度突变
           const kick = v.y - b.lv.y;
           if (kick > 2.5 && v.y > 1.8 && b.mass > 60) b.rb.setLinvel(v3(v.x * 0.7, 1.8, v.z * 0.7), true);
           // 接近停下的碎块加大阻尼，避免废墟堆互相抖动而无法休眠
+          // 失去连接的独立竖向构件：压应力超过抗压强度就压碎
+          if (this.tick % 10 === b.id % 10 && b.pieces.length === 1 && this.overPressed(b)) { buckled.push(b); continue; }
           const slender = b.nudges < 5 && b.still > 0 && this.isSlender(b);
           // 断开连接的细长立柱没有抗弯能力，靠自身站不住：给一个失稳扰动
           if (slender && b.still % 12 === 0) {
             b.nudges++;
+            // 断柱上还压着重物：两端都没有连接，直接失稳压溃
+            if (b.press > b.mass * 9.81 * 4) { buckled.push(b); continue; }
             const a = this.rng.range(0, Math.PI * 2);
             b.rb.setAngvel(v3(Math.cos(a) * 1.1, 0, Math.sin(a) * 1.1), true);
           }
@@ -1165,16 +1254,26 @@ export class Simulation {
       }
       if (p.y < -20 || Math.abs(p.x) > 110 || Math.abs(p.z) > 110) dead.push(b);
     }
+    for (const b of buckled) for (const pc of [...b.pieces]) if (pc.member) this.hurt(pc.member, 2, 'load');
     this.awake = awake;
     this.metrics.awake = awake;
     this.metrics.bodies = this.bodies.length;
     for (const b of dead) {
       if (b.isBall) { this.removeBall(); continue; }
+      if (b.isVehicle || b.item) { b.rb.setTranslation(v3(0, 3, 24), true); b.rb.setLinvel(v3(), true); continue; }
       for (const pc of [...b.pieces]) {
         if (pc.member) { pc.member.state = 'gone'; for (const j of pc.member.joints) this.joints[j].alive = false; }
         this.killPiece(pc);
       }
     }
+  }
+
+  private overPressed(b: Body): boolean {
+    const pc = b.pieces[0];
+    const k = pc.member?.def.kind;
+    if (k !== 'ring' && k !== 'wall' && k !== 'column' && k !== 'post') return false;
+    const s = [pc.half.x * 2, pc.half.y * 2, pc.half.z * 2].sort((x, y) => x - y);
+    return b.press > s[0] * s[1] * MATERIALS[pc.mat].fc * 0.4;
   }
 
   /** 由柱/墙肢构成的直立小块，且细长 */
@@ -1212,14 +1311,19 @@ export class Simulation {
       const b = this.byCollider.get(e.collider2());
       if (!a && !b) return;
       e.totalForce(F);
+      const mag = len(F);
+      if (a?.body.dynamic) a.body.press += mag * 0.12;
+      if (b?.body.dynamic) b.body.press += mag * 0.12;
       // 撞击力受动量约束：不超过 折合质量 × 接近速度 / 时间步。
       // 碎块卡在构件之间时，引擎的穿透修正会给出虚假的巨大接触力，这里予以剔除。
       const vc = closing(a, b);
-      const ma = a && a.body.dynamic ? a.body.mass : Infinity;
-      const mb = b && b.body.dynamic ? b.body.mass : Infinity;
-      const red = ma === Infinity ? mb : mb === Infinity ? ma : (ma * mb) / (ma + mb);
+      // 已经停在地上的废墟背后就是地基，视作不可移动
+      const eff = (p: Piece | undefined): number => (p && p.body.dynamic && len(p.body.lv) > 0.8 ? p.body.mass : Infinity);
+      const ma = eff(a), mb = eff(b);
+      const red = ma === Infinity && mb === Infinity ? 0 : ma === Infinity ? mb : mb === Infinity ? ma : (ma * mb) / (ma + mb);
       const lim = (1.5 * red * vc) / DT;
-      const shock = clamp((vc - 0.9) / 1.6, 0, 1) * Math.min(1, lim / Math.max(1, len(F)));
+      const fast = clamp((vc - 0.9) / 1.6, 0, 1);
+      const shock = fast * Math.min(1, lim / Math.max(1, mag));
       const push = (pc: Piece | undefined, other: Piece | undefined): void => {
         if (!pc) return;
         // 接触力方向：把 pc 推离对方
@@ -1227,9 +1331,12 @@ export class Simulation {
         const to = this.piecePos(pc);
         const s = dot(F, sub(to, from)) >= 0 ? 1 : -1;
         const f = mul(F, s);
-        const g = mul(f, shock);
+        // 动态块按自身实际损失的动量计，静态构件按撞来物体的动量计
+        // 大块结构即使缓慢压上去，也要看接触处撑不撑得住
+        const bulky = pc.body.dynamic && pc.body.pieces.length > 12 && brittle(pc);
+        const g = mul(f, pc.body.dynamic ? (bulky ? 1 : fast) : shock);
         if (pc.body.dynamic) {
-          if (shock <= 0) return;
+          if (fast <= 0 && !bulky) return;
           const l = onDyn.get(pc.body);
           const h = { pc, f: g, other: other ?? null };
           if (l) l.push(h); else onDyn.set(pc.body, [h]);
@@ -1250,13 +1357,14 @@ export class Simulation {
       push(b, a);
     });
 
+    for (const b of this.bodies) if (b.awake) b.press *= 0.88;
     const crushed = new Map<Body, number>();
     for (const [m, h] of onStatic) {
       if (m.state !== 'attached') continue;
       const mag = len(h.f);
       let weight = 0;
       let ball = false;
-      for (const b of h.from) { weight += b.mass * 9.81; ball ||= b.isBall; }
+      for (const b of h.from) { weight += b.mass * 9.81; ball ||= b.isBall || b.isVehicle; }
       if (mag < Math.min(m.cap * 0.25, 60000) || (mag < weight * 1.6 && !ball)) continue;
       const ratio = mag / m.cap;
       const pos = this.piecePos(m.piece);
@@ -1269,10 +1377,11 @@ export class Simulation {
       if (s) s.extDirty = true;
       const dmg = clamp((ratio - 0.3) * 0.5, 0, 1.5);
       if (dmg > 0.01) {
-        const tool = h.from.find((x) => x.isBall);
+        const tool = h.from.find((x) => x.isBall || x.isVehicle);
+        const tr = tool?.isVehicle ? 1.0 : (this.ball?.radius ?? 0.5);
         if (tool && Simulation.shapeOf(m.def).kind === 'plate') {
-          this.dent(m, dmg * 1.6, this.closest(m.piece, tool.p), (this.ball?.radius ?? 0.5) + 0.2, 'impact', norm(h.f));
-        } else this.hurt(m, dmg, 'impact', norm(h.f), tool ? this.closest(m.piece, tool.p) : undefined, (this.ball?.radius ?? 0.5) + 0.25);
+          this.dent(m, dmg * 1.6, this.closest(m.piece, tool.p), tr + 0.2, 'impact', norm(h.f));
+        } else this.hurt(m, dmg, 'impact', norm(h.f), tool ? this.closest(m.piece, tool.p) : undefined, tr + 0.25);
         if ((m.state as string) === 'gone' || (m.state as string) === 'split') for (const b of h.from) crushed.set(b, (crushed.get(b) ?? 0) + m.cap);
       }
     }
@@ -1291,11 +1400,11 @@ export class Simulation {
       // 撞碎支撑后保留大部分动量继续下落
       if (!this.bodies.includes(b)) continue;
       const v = len(b.lv);
-      const keep = clamp(1 - (cap * DT) / Math.max(1, b.mass * v), b.isBall ? 0.55 : 0.2, 0.96);
+      const keep = clamp(1 - (cap * DT) / Math.max(1, b.mass * v), b.isBall || b.isVehicle ? 0.55 : 0.2, 0.96);
       b.rb.setLinvel(mul(b.lv, keep), true);
       b.rb.setAngvel(b.av, true);
     }
-    for (const [b, hits] of onDyn) if (!b.isBall && b.pieces.length) this.impactLoose(b, hits, crushed.has(b));
+    for (const [b, hits] of onDyn) if (!b.isBall && !b.isVehicle && !b.item && b.pieces.length) this.impactLoose(b, hits, crushed.has(b));
   }
 
   /**
@@ -1308,10 +1417,13 @@ export class Simulation {
     let tot = v3();
     const per = new Map<Piece, V3>();
     for (const h of hits) { tot = add(tot, h.f); per.set(h.pc, add(per.get(h.pc) ?? v3(), h.f)); }
-    const Fm = len(tot);
-    if (Fm < W * 2.2 || Fm < 15000) return;
+    // 实际冲击 = 质量 × 速度损失 / 时间步，接触力只用来决定方向和分布
+    const Fm = Math.min(len(tot), (b.mass * b.dv) / DT);
     const speed = len(b.lv);
-    if (b.mass * speed > 900) {
+    const slow = Fm < W * 2.2;
+    const bulky = b.pieces.length > 12 && hits.some((h) => brittle(h.pc));
+    if ((slow && !bulky) || Fm < 15000) return;
+    if (b.mass * speed > 900 && !slow) {
       const pos = this.piecePos(hits[0].pc);
       this.fx.push({ t: 'impact', pos, mat: hits[0].pc.mat, energy: Fm * DT });
     }
@@ -1323,8 +1435,8 @@ export class Simulation {
       if (Fm > cap * 1.6 && (first.mat !== 'steel') && this.rng.next() < 0.5) this.crumble(first);
       return;
     }
-    const F = Math.min(Fm, b.mass * Math.max(speed, 1.5) * 60 * 1.6);
-    const scale = F / Fm;
+    const F = Fm;
+    const scale = F / Math.max(1, len(tot));
     // 受撞构件自身损伤
     const hitMembers: Member[] = [];
     let crushedCap = 0;
@@ -1333,7 +1445,7 @@ export class Simulation {
       if (!m || m.state !== 'loose') continue;
       hitMembers.push(m);
       const ratio = (len(f) * scale) / m.cap;
-      if (ratio > 0.5) {
+      if (ratio > 0.5 && !slow) {
         const lone = b.pieces.length === 1;
         const dmg = clamp((ratio - 0.5) * (lone ? 0.16 : 0.3), 0, 1.2);
         if (lone && this.awake > this.maxAwake * 0.9 && m.integrity - dmg < 0.1) continue;
@@ -1344,7 +1456,8 @@ export class Simulation {
     if (!this.bodies.includes(b) || b.pieces.length === 0) return;
     // 逐层传力
     let brokenCap = 0;
-    if (b.pieces.length > 1 && this.awake < this.maxAwake) {
+    // 大块结构解体优先于小碎块占用刚体预算
+    if (b.pieces.length > 1 && (this.awake < this.maxAwake || (b.pieces.length > 12 && this.awake < this.maxAwake * 1.5))) {
       const dir = norm(tot);
       const seen = new Set<number>();
       let layer = hitMembers.filter((m) => m.state === 'loose').map((m) => m.id);
@@ -1366,13 +1479,13 @@ export class Simulation {
         const need = F * (beyond / b.mass);
         let cap = 0;
         const caps = js.map((J) => { const c = this.jointCap(J, dir, seen); cap += c; return c; });
-        if (need > cap * 0.6) {
+        if (need > cap * (slow ? 1 : 0.6)) {
           const r = need / Math.max(cap, 1);
           js.forEach((J, i) => {
             // 截面差异让断裂不完全整齐
             const lim = 0.75 + 0.5 * ((J.id * 0.618) % 1);
             if (r > lim) { this.breakJoint(J); brokenCap += caps[i]; }
-            else J.health = Math.max(0.15, J.health - 0.3 * r);
+            else if (!slow) J.health = Math.max(0.15, J.health - 0.3 * r);
           });
           if (r > 1.25) break;
         }
@@ -1398,7 +1511,7 @@ export class Simulation {
     const s = near.has(d.a) ? 1 : -1;
     const c = dot(dir, n) * s;
     const area = d.w * d.h * this.jointEff(J);
-    const st = Math.max(0.3, Math.min(1.2, d.s)) * (isInfill(A.def.kind) || isInfill(B.def.kind) ? 0.4 : 1);
+    const st = Math.max(0.1, Math.min(1.2, d.s)) * (isInfill(A.def.kind) || isInfill(B.def.kind) ? 0.4 : 1);
     const fc = Math.min(A.mat.fc, B.mat.fc), ft = Math.min(A.mat.ft, B.mat.ft), fv = Math.min(A.mat.fv, B.mat.fv);
     const axial = c > 0 ? c * fc * 0.6 : -c * ft;
     return area * st * (axial + Math.sqrt(Math.max(0, 1 - c * c)) * fv * 0.6);
@@ -1544,7 +1657,7 @@ export class Simulation {
   get quiet(): boolean {
     if (this.detonateTick >= 0) return false;
     let moving = 0;
-    for (const b of this.bodies) if (b.dynamic && !b.isBall && b.awake && b.still < 12) moving++;
+    for (const b of this.bodies) if (b.dynamic && !b.isBall && !b.isVehicle && !b.item && b.awake && b.still < 12) moving++;
     return moving === 0 && this.systems.every((s) => s.settled || !s.load);
   }
 
@@ -1555,6 +1668,9 @@ export class Simulation {
 }
 
 const cp = (v: { x: number; y: number; z: number }): V3 => ({ x: v.x, y: v.y, z: v.z });
+
+/** 混凝土构件在持续重压下会压溃；型钢有延性，砖筒靠残余砌体当铰支，都不在此列 */
+const brittle = (pc: Piece): boolean => pc.mat === 'concrete' && pc.member !== null && pc.member.def.kind !== 'tank';
 
 /** 截面越大越耐打 */
 export function sizeFactor(d: MemberDef): number {

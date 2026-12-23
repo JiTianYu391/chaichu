@@ -1,0 +1,167 @@
+import type { V3 } from '../core/math';
+import { v3 } from '../core/math';
+import { type Built, brickHouse, chimney, garage, office, tower, waterTower } from './buildings';
+
+export type Goal = { text: string; reward?: number } & (
+  | { type: 'demolish'; min: number }
+  | { type: 'neighbor'; max: number }
+  | { type: 'zone'; min: number }
+  | { type: 'budget'; max: number }
+  | { type: 'steel'; min: number }
+  | { type: 'time' }
+  | { type: 'evac' }
+  | { type: 'clue'; item: string }
+);
+
+export interface ItemDef { id: string; name: string; value: number; pos: V3; clue?: boolean; hint: string }
+
+export interface Zone { cx: number; cz: number; hx: number; hz: number }
+
+export interface LevelDef {
+  id: string;
+  name: string;
+  /** 合同类型标签 */
+  tag: string;
+  client: string;
+  brief: string;
+  tip: string;
+  build: () => Built;
+  fee: number;
+  /** 警报触发后的限时（秒）；0 = 没有巡查 */
+  alarm: number;
+  lateFee: number;
+  /** 邻楼全毁时的赔偿额 */
+  neighborCost: number;
+  goals: Goal[];
+  extras: Goal[];
+  zone?: Zone;
+  items: ItemDef[];
+  spawn: { pos: V3; yaw: number };
+  truck: { pos: V3; yaw: number };
+  /** 布景主题 */
+  theme: 'village' | 'lot' | 'city' | 'works';
+  time: 'morning' | 'noon' | 'dusk' | 'overcast';
+}
+
+export const LEVELS: LevelDef[] = [
+  {
+    id: 'house', name: '林奶奶的老砖房', tag: '小砖房', client: '林秀枝', theme: 'village', time: 'morning',
+    brief: '房子六十岁了，墙裂得能伸进手指。儿子要在原地盖新房，请把它整栋拆掉。屋里有只铁盒，能找到就太好了。',
+    tip: '砖墙垛托着圈梁，圈梁托着屋架。敲掉哪几个墙垛，屋顶会自己下来？',
+    build: brickHouse, fee: 900, alarm: 0, lateFee: 0, neighborCost: 0,
+    goals: [{ type: 'demolish', min: 0.7, text: '拆除至少 70%' }],
+    extras: [
+      { type: 'clue', item: 'house-box', text: '找到林奶奶的铁盒', reward: 200 },
+      { type: 'demolish', min: 0.92, text: '拆除至少 92%', reward: 200 },
+    ],
+    items: [
+      { id: 'house-box', name: '生锈的铁盒', value: 120, pos: v3(-2.4, 0.25, -1.4), clue: true, hint: '里屋西北角' },
+      { id: 'house-radio', name: '老式收音机', value: 90, pos: v3(2.5, 0.25, -1.6), hint: '东屋墙角' },
+    ],
+    spawn: { pos: v3(3.5, 0, 10.5), yaw: 0.3 }, truck: { pos: v3(8.5, 0, 8), yaw: 0.6 },
+  },
+  {
+    id: 'garage', name: '废弃立体车库', tag: '车库', client: '古氏废钢', theme: 'lot', time: 'noon',
+    brief: '两层钢结构车库，停用十年。老古只要钢材，别炸得稀烂。拆得省、收得多才有赚头。',
+    tip: '十二根钢柱里，中间两根扛的重量最多。打断一根还能撑住，两根就不一定了。',
+    build: garage, fee: 2200, alarm: 0, lateFee: 0, neighborCost: 0,
+    goals: [{ type: 'demolish', min: 0.8, text: '拆除至少 80%' }],
+    extras: [
+      { type: 'steel', min: 26, text: '回收钢材 26 吨以上', reward: 500 },
+      { type: 'budget', max: 300, text: '耗材不超过 ¥300', reward: 400 },
+    ],
+    items: [
+      { id: 'garage-log', name: '值班日志', value: 150, pos: v3(-6.6, 0.25, -4), clue: true, hint: '一层西北角的岗亭位置' },
+      { id: 'garage-coil', name: '一捆铜线', value: 260, pos: v3(6.6, 3.3, -3.8), hint: '二层东北角' },
+      { id: 'garage-plate', name: '限量车牌', value: 180, pos: v3(0, 0.25, -4.2), hint: '一层北侧中跨' },
+    ],
+    spawn: { pos: v3(2, 0, 15), yaw: 0.1 }, truck: { pos: v3(11.5, 0, 12.5), yaw: 0.5 },
+  },
+  {
+    id: 'office', name: '满仓置业旧办公楼', tag: '办公楼', client: '钱满仓', theme: 'city', time: 'dusk',
+    brief: '周一之前要一块平地，价钱好说。隔壁小楼还有人上班，碰坏了你赔。动静大了巡查队会来，自己掂量。',
+    tip: '规划阶段不限时：可以先悄悄削弱柱子、布好点位。有东西塌下来或爆破一响，倒计时才开始。',
+    build: office, fee: 5200, alarm: 120, lateFee: 25, neighborCost: 6000,
+    goals: [
+      { type: 'demolish', min: 0.8, text: '拆除至少 80%' },
+      { type: 'neighbor', max: 0.1, text: '东侧邻楼损坏不超过 10%' },
+    ],
+    extras: [
+      { type: 'time', text: '警报后 120 秒内收工', reward: 800 },
+      { type: 'neighbor', max: 0.01, text: '邻楼几乎无损（≤1%）', reward: 800 },
+    ],
+    items: [
+      { id: 'office-ledger', name: '撕掉一半的账本', value: 300, pos: v3(-6.4, 3.4, -3.2), clue: true, hint: '二层西北角办公室' },
+      { id: 'office-vase', name: '前台花瓶', value: 420, pos: v3(0, 0.25, 2.6), hint: '一层大厅' },
+      { id: 'office-server', name: '服务器硬盘', value: 380, pos: v3(5.6, 6.5, -3.2), hint: '三层东北角' },
+    ],
+    spawn: { pos: v3(-3, 0, 16), yaw: -0.1 }, truck: { pos: v3(-13, 0, 13), yaw: -0.6 },
+  },
+  {
+    id: 'watertower', name: '东厂水塔', tag: '水塔', client: '苏见山', theme: 'works', time: 'overcast',
+    brief: '水样有问题，塔必须拆，但塔底管网要留着取证。西边是泵房，南边是温室，只有东边是空地：让它往东倒。',
+    tip: '六条钢腿里，哪一侧先断，塔就往哪一侧倒。',
+    build: waterTower, fee: 7200, alarm: 100, lateFee: 30, neighborCost: 5000,
+    zone: { cx: 10.5, cz: 0, hx: 10.5, hz: 8 },
+    goals: [
+      { type: 'demolish', min: 0.85, text: '拆除至少 85%' },
+      { type: 'zone', min: 0.6, text: '六成以上废墟落在东侧划线区' },
+      { type: 'neighbor', max: 0.1, text: '泵房与温室损坏不超过 10%' },
+    ],
+    extras: [
+      { type: 'zone', min: 0.85, text: '八成半以上落在划线区', reward: 1000 },
+      { type: 'clue', item: 'tower-sample', text: '取回塔下的水样箱', reward: 900 },
+    ],
+    items: [
+      { id: 'tower-sample', name: '密封水样箱', value: 300, pos: v3(0, 0.25, 0), clue: true, hint: '六条塔腿正中间' },
+      { id: 'tower-valve', name: '黄铜阀门', value: 520, pos: v3(-6.6, 0.25, 3.6), hint: '泵房南墙外' },
+    ],
+    spawn: { pos: v3(8, 0, 15), yaw: 0.45 }, truck: { pos: v3(-6, 0, 17), yaw: 0.2 },
+  },
+  {
+    id: 'chimney', name: '化工厂老烟囱', tag: '烟囱', client: '钱满仓', theme: 'works', time: 'dusk',
+    brief: '检查组下周到，烟囱得先没。三面都是房子，东边那条空道是唯一的出路。别问为什么这么急。',
+    tip: '在东侧底部开一个缺口，留住西侧的砖当“铰链”，烟囱会朝缺口方向躺下去。',
+    build: chimney, fee: 10500, alarm: 100, lateFee: 40, neighborCost: 9000,
+    zone: { cx: 15, cz: 0, hx: 15, hz: 6 },
+    goals: [
+      { type: 'demolish', min: 0.85, text: '拆除至少 85%' },
+      { type: 'zone', min: 0.65, text: '六成半以上废墟落在东侧通道' },
+      { type: 'neighbor', max: 0.06, text: '三面邻楼损坏不超过 6%' },
+    ],
+    extras: [
+      { type: 'neighbor', max: 0.005, text: '邻楼毫发无伤', reward: 1500 },
+      { type: 'evac', text: '警报后 100 秒内回到皮卡', reward: 1500 },
+    ],
+    items: [
+      { id: 'chimney-probe', name: '排放监测探头', value: 500, pos: v3(0, 0.25, 0), clue: true, hint: '烟囱底部内膛，得先凿开' },
+      { id: 'chimney-badge', name: '老厂徽章', value: 640, pos: v3(-6.5, 0.25, 5), hint: '西侧小楼的墙角外' },
+    ],
+    spawn: { pos: v3(10, 0, 14), yaw: 0.6 }, truck: { pos: v3(20, 0, 14), yaw: 0.9 },
+  },
+  {
+    id: 'highrise', name: '满仓大厦', tag: '高层楼', client: '临汐市法院', theme: 'city', time: 'morning',
+    brief: '判决生效：违建的满仓大厦依法拆除。十层楼，左右都是居民楼，经费只有这么多。让它原地坐下去。',
+    tip: '首层柱子加两道核心墙扛着整栋楼。中间先断、两边后断，楼会往里收。',
+    build: tower, fee: 26000, alarm: 150, lateFee: 80, neighborCost: 20000,
+    goals: [
+      { type: 'demolish', min: 0.85, text: '拆除至少 85%' },
+      { type: 'neighbor', max: 0.12, text: '两侧居民楼损坏不超过 12%' },
+      { type: 'budget', max: 4500, text: '耗材预算 ¥4500 以内' },
+    ],
+    extras: [
+      { type: 'neighbor', max: 0.03, text: '居民楼损坏不超过 3%', reward: 4000 },
+      { type: 'evac', text: '警报后 150 秒内回到皮卡', reward: 3000 },
+    ],
+    items: [
+      { id: 'highrise-safe', name: '董事长保险箱', value: 2000, pos: v3(0, 0.25, -2.4), clue: true, hint: '一层核心筒两道墙之间' },
+      { id: 'highrise-statue', name: '镀金貔貅', value: 1600, pos: v3(4.2, 0.25, 2.4), hint: '一层东侧大堂' },
+      { id: 'highrise-wine', name: '一箱陈酿', value: 1200, pos: v3(-4.6, 3.3, 3), hint: '二层西南角' },
+    ],
+    spawn: { pos: v3(3, 0, 18), yaw: 0.1 }, truck: { pos: v3(-9, 0, 20), yaw: -0.4 },
+  },
+];
+
+export const levelById = (id: string): LevelDef | undefined => LEVELS.find((l) => l.id === id);
+export const CLUES = LEVELS.flatMap((l) => l.items.filter((i) => i.clue).map((i) => i.id));
+export const ALL_ITEMS = LEVELS.flatMap((l) => l.items.map((i) => ({ ...i, level: l.id })));
