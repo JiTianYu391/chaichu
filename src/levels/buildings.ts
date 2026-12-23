@@ -92,14 +92,14 @@ export function waterTower(): Built {
   const bp = new Blueprint();
   const N = 6, tiers = 3, th = 3.8;
   const rAt = (k: number): number => 3.4 - k * 0.32;
-  const ang = (i: number): number => (Math.PI * 2 * (i + 0.5)) / N;
+  const ang = (i: number): number => (Math.PI * 2 * i) / N;
   const legs: number[][] = [];
   const braces: number[] = [];
   for (let k = 0; k < tiers; k++) {
     legs.push([]);
     for (let i = 0; i < N; i++) {
       const a = polar(rAt(k), ang(i), k * th), b = polar(rAt(k + 1), ang(i), (k + 1) * th);
-      const id = bp.rod('column', 'steel', a, b, 0.32, 0.32, { tint: 0xb8c4c9 });
+      const id = bp.rod('leg', 'steel', a, b, 0.32, 0.32, { tint: 0xb8c4c9 });
       legs[k].push(id);
       if (k === 0) bp.connect(id, -1, a, v3(0, -1, 0), 0.32, 0.32);
       else bp.connect(legs[k - 1][i], id, a, norm(sub(b, a)), 0.32, 0.32);
@@ -152,10 +152,12 @@ export function waterTower(): Built {
   // 西侧泵房与南侧温室不能砸
   block(bp, { x: -10.5, z: 0, w: 5, d: 6, floors: 1, h: 3, mat: 'brick', tint: 0xcfa98a, group: 'pump' });
   block(bp, { x: 0, z: 11, w: 9, d: 5, floors: 1, h: 2.8, mat: 'panel', tint: 0xdfe8dc, group: 'green' });
+  // 东侧三条腿：正东一条，两侧各一条
   const east = legs[0].filter((_, i) => Math.cos(ang(i)) > 0.2);
   return {
     bp, key: east, minor: [braces[12], braces[14]],
-    targets: { 'column-ground': 0.3, 'column-column': 0.3, 'beam-column': 0.3, 'brace-column': 0.3 },
+    targets: { 'ground-leg': 0.4, 'leg-leg': 0.4 },
+    fixed: { 'beam-leg': 0.015, 'brace-leg': 0.015, 'slab-tank': 0.3, 'tank-tank': 0.3, 'roof-tank': 0.3 },
   };
 }
 

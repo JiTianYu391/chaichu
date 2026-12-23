@@ -2,11 +2,11 @@ import { type Q4, QID, type V3, add, dot, len, mul, norm, qAxis, qConj, qFromUp,
 import { MATERIALS, type MatId } from '../core/materials';
 
 export type Kind =
-  | 'column' | 'beam' | 'slab' | 'wall' | 'infill' | 'brace' | 'roof' | 'tank' | 'ring' | 'post';
+  | 'column' | 'beam' | 'slab' | 'wall' | 'infill' | 'brace' | 'roof' | 'tank' | 'ring' | 'post' | 'leg';
 
 export const KIND_NAME: Record<Kind, string> = {
   column: '承重柱', beam: '梁', slab: '楼板', wall: '承重墙', infill: '填充墙',
-  brace: '斜撑', roof: '屋面板', tank: '水箱壁', ring: '筒壁', post: '立柱',
+  brace: '斜撑', roof: '屋面板', tank: '水箱壁', ring: '筒壁', post: '立柱', leg: '钢支腿',
 };
 
 /** 非承重构件：只挂在主体上，不参与主要传力 */

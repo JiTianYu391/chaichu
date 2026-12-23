@@ -580,8 +580,8 @@ export class Simulation {
         const weak = b && b.integrity < a.integrity ? b : a;
         const target = b && isInfill(a.def.kind) !== isInfill(b.def.kind) ? (isInfill(a.def.kind) ? a : b) : weak;
         J.health -= 0.18 + 0.7 * over;
-        // 细长柱压坏即失稳退出工作；筒壁砌体压裂后仍留在原位，成为倾倒时的支点
-        if (target.def.kind === 'ring') target.integrity = Math.max(0.5, target.integrity - 0.1);
+        // 细长柱压坏即失稳退出工作；筒壁砌体与型钢支腿压坏后仍留在原位，成为倾倒时的支点
+        if (target.def.kind === 'ring' || target.def.kind === 'leg') target.integrity = Math.max(0.5, target.integrity - 0.1);
         else this.hurt(target, 0.16 + 0.6 * over, 'load');
       } else {
         J.health -= 0.3 + 0.9 * over;
