@@ -82,11 +82,13 @@ export class View {
   private camPos = new THREE.Vector3();
   private lookAt = new THREE.Vector3();
   private crackAt = 0;
+  private reveal: ReturnType<typeof buildScenery>['reveal'];
 
   constructor(private renderer: THREE.WebGLRenderer, readonly s: Session, readonly quality: Quality, rec?: Recorder) {
     this.pieces = new PieceRenderer(this.scene, Math.max(600, s.sim.pieces.length + 400));
     const sc = buildScenery(s.level, this.pieces.uniforms, quality);
     this.mood = sc.mood;
+    this.reveal = sc.reveal;
     this.sun = sc.sun;
     this.scene.add(sc.group);
     this.scene.fog = new THREE.Fog(sc.mood.horizon, sc.mood.fogNear, sc.mood.fogFar);
@@ -433,7 +435,9 @@ export class View {
       this.cam.up.set(0, 1, 0);
       this.cam.position.copy(this.camPos);
       this.cam.lookAt(at);
+      this.reveal(this.camPos, at);
     } else if (this.mode === 'fp') {
+      this.reveal(this.camPos, this.camPos);
       const mv = Math.hypot(pl.pos.x - pl.prev.x, pl.pos.z - pl.prev.z);
       if (pl.grounded && mv > 0.005) this.bob += dt * 9 * Math.min(1.5, mv / 0.07);
       const by = Math.sin(this.bob) * 0.028;
@@ -465,6 +469,7 @@ export class View {
       this.camPos.set(d.t.x + Math.sin(d.yaw) * c * d.dist, Math.max(0.8, d.t.y + Math.sin(d.pitch) * d.dist), d.t.z + Math.cos(d.yaw) * c * d.dist);
       this.cam.position.copy(this.camPos);
       this.cam.lookAt(d.t);
+      this.reveal(this.cam.position, d.t);
     }
     this.trauma = Math.min(1, Math.max(0, this.trauma - dt * 1.4));
     if (this.shakeOn && this.trauma > 0.01) {

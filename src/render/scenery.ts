@@ -81,7 +81,7 @@ export function stripeTexture(a: string, b: string, w = 64): THREE.CanvasTexture
   return t;
 }
 
-export function buildScenery(level: LevelDef, u: PieceUniforms, detail: 'low' | 'medium' | 'high'): { group: THREE.Group; mood: Mood; sun: THREE.DirectionalLight } {
+export function buildScenery(level: LevelDef, u: PieceUniforms, detail: 'low' | 'medium' | 'high'): { group: THREE.Group; mood: Mood; sun: THREE.DirectionalLight; reveal(cam: THREE.Vector3, at: THREE.Vector3): void } {
   const group = new THREE.Group();
   const mood = MOODS[level.time];
   const G = GROUND[level.theme];
@@ -148,6 +148,7 @@ export function buildScenery(level: LevelDef, u: PieceUniforms, detail: 'low' | 
   const uBg: PieceUniforms = { uStress: { value: 0 }, uNight: u.uNight };
   const blocks = new THREE.InstancedMesh(bg, pieceMaterial(uBg), nB);
   const pal = level.theme === 'city' ? [0xb9c2c9, 0xd6c9b2, 0x9fb0bc, 0xcbb49c, 0xa8a3a0] : level.theme === 'works' ? [0x9aa1a0, 0xb08a6c, 0x8c989c] : [0xd9b38c, 0xc98f6d, 0xe2d2b4, 0xb7c2b4];
+  const lots: { x: number; z: number; r: number; h: number; m: THREE.Matrix4; hid: boolean }[] = [];
   for (let i = 0; i < nB; i++) {
     let x = 0, z = 0;
     const w = rng.range(7, 13), d = rng.range(7, 12);
@@ -155,6 +156,7 @@ export function buildScenery(level: LevelDef, u: PieceUniforms, detail: 'low' | 
     const far = Math.hypot(x, z) / 100;
     const h = level.theme === 'city' ? rng.range(9, 20) + far * rng.range(0, 34) : level.theme === 'lot' ? rng.range(5, 15) : rng.range(3.4, 7);
     blocks.setMatrixAt(i, m.compose(new THREE.Vector3(x, h / 2, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.round(rng.range(0, 3)) * (Math.PI / 2)), new THREE.Vector3(w, h, d)));
+    lots.push({ x, z, r: Math.hypot(w, d) / 2 + 1, h, m: m.clone(), hid: false });
     data.set([36, 0, -1, rng.next()], i * 4); // skin 3：远景立面，按层高排窗
     blocks.setColorAt(i, c.setHex(pal[Math.floor(rng.range(0, pal.length))]));
   }
@@ -206,5 +208,19 @@ export function buildScenery(level: LevelDef, u: PieceUniforms, detail: 'low' | 
       group.add(e);
     }
   }
-  return { group, mood, sun };
+  /** 无人机退到远景建筑后面时，把挡在镜头和目标之间的那几栋藏起来 */
+  const none = new THREE.Matrix4().makeScale(0, 0, 0);
+  const reveal = (cam: THREE.Vector3, at: THREE.Vector3): void => {
+    const dx = at.x - cam.x, dz = at.z - cam.z, l2 = Math.max(1e-3, dx * dx + dz * dz);
+    lots.forEach((b, i) => {
+      const t = Math.min(1, Math.max(0, ((b.x - cam.x) * dx + (b.z - cam.z) * dz) / l2));
+      const wide = b.r + 6 * t; // 越靠近目标，需要让出的视野越宽
+      const hid = Math.hypot(cam.x + dx * t - b.x, cam.z + dz * t - b.z) < wide && cam.y + (at.y - cam.y) * t < b.h + 3;
+      if (hid === b.hid) return;
+      b.hid = hid;
+      blocks.setMatrixAt(i, hid ? none : b.m);
+      blocks.instanceMatrix.needsUpdate = true;
+    });
+  };
+  return { group, mood, sun, reveal };
 }

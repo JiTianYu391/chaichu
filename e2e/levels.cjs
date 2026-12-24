@@ -58,7 +58,12 @@ const LEVEL = {
     await d.key('2'); await d.drone();
     for (const m of await d.members({ key: true })) await d.breakMember(m.id, { y: 1.2 });
     await d.settle(6000);
-    for (let i = 0; i < 6 && (await d.state()).demolished < 0.82; i++) { const m = (await d.members({ kind: 'column', base: true }))[0]; if (!m) break; await d.breakMember(m.id, { y: 1.2 }); await d.settle(6000); }
+    for (let i = 0; i < 10 && (await d.state()).demolished < 0.82; i++) {
+      // 先断还连着地基的柱子，再收拾压在废墟上、仍然站着的二层钢架
+      const m = (await d.members({ kind: 'column', base: true }))[0] ?? (await d.members({ kind: 'column', loose: true })).filter((c) => c.y > 1.3)[0];
+      if (!m) break;
+      await d.breakMember(m.id, { loose: true, ms: 9000 }); await d.settle(4000);
+    }
   },
   /** 铁球从西侧打柱子，避开东边邻楼 */
   async office(d) {
@@ -73,8 +78,9 @@ const LEVEL = {
       if ((await d.state()).ball !== 'hold') continue;
       const c = { x: (await d.ev(() => innerWidth)) * 0.5, y: (await d.ev(() => innerHeight)) * 0.3 };
       await d.holdAt(c, () => d.ev(() => (window.__game.app.play_.s.sim.ball?.angle ?? 9) > 1.25), 6000);
-      await sleep(2200);
-      await d.settle(7000);
+      await sleep(1800);
+      await d.settle(4500);
+      const st = await d.state(); console.log(`  第 ${k + 1} 球 拆${(st.demolished * 100).toFixed(0)}% 邻${(st.neighbor * 100).toFixed(1)}%`);
     }
     if ((await d.state()).ball) await d.click('.panel .btn:has-text("收回")').catch(() => undefined);
     await d.settle(6000);

@@ -42,7 +42,7 @@ class Driver {
     return this.ev((f) => {
       const g = window.__game.app.play_, s = g.s.sim;
       const key = g.s.level.build().key;
-      return s.members.filter((m) => m.state === 'attached' && m.def.group === 'main' && (f.key ? key.includes(m.id) : true) && (!f.kind || m.def.kind === f.kind) && (!f.base || m.def.pos.y - m.def.half.y < 0.2)).map((m) => ({ id: m.id, kind: m.def.kind, ...s.piecePos(m.piece), hy: m.def.half.y }));
+      return s.members.filter((m) => (m.state === 'attached' || (f.loose && m.state === 'loose')) && m.def.group === 'main' && (f.key ? key.includes(m.id) : true) && (!f.kind || m.def.kind === f.kind) && (!f.base || m.def.pos.y - m.def.half.y < 0.2)).map((m) => ({ id: m.id, kind: m.def.kind, ...s.piecePos(m.piece), hy: m.def.half.y }));
     }, filter);
   }
   memberState(id) { return this.ev((i) => window.__game.app.play_.s.sim.members[i].state, id); }
@@ -118,7 +118,9 @@ class Driver {
     await this.p.keyboard.down('q');
     for (let i = 0; i < 60 && (await D()).y > 3; i++) await sleep(50);
     await this.p.keyboard.up('q');
-    await this.p.mouse.move(300, 200);
+    // 找一处没有被面板盖住的画面再滚轮
+    const f = await this.ev(() => { for (let y = 0.4; y < 0.8; y += 0.05) for (let x = 0.3; x < 0.7; x += 0.05) if (document.elementFromPoint(innerWidth * x, innerHeight * y)?.id === 'view') return [innerWidth * x, innerHeight * y]; return [innerWidth / 2, innerHeight / 2]; });
+    await this.p.mouse.move(f[0], f[1]);
     for (let i = 0; i < 20 && (await D()).dist > dist; i++) { await this.p.mouse.wheel(0, -100); await sleep(20); }
   }
   /** 拖动转视角（弧度） */
@@ -181,14 +183,15 @@ class Driver {
   }
 
   /** 用当前工具（大锤 / 破碎锤）处理一个构件直到脱落 */
-  async breakMember(id, { y, ms = 20000 } = {}) {
+  async breakMember(id, { y, ms = 20000, loose = false } = {}) {
     const t = Date.now();
-    while (Date.now() - t < ms && (await this.memberState(id)) === 'attached') {
+    const alive = async () => { const s = await this.memberState(id); return s === 'attached' || (loose && s === 'loose'); };
+    while (Date.now() - t < ms && (await alive())) {
       const q = await this.frameMember(id, y);
       if (!q) return false;
-      await this.holdAt(q, async () => { if ((await this.memberState(id)) !== 'attached') return true; const now = await this.project(await this.ev((i) => { const s = window.__game.app.play_.s.sim; return s.piecePos(s.members[i].piece); }, id)); return now.hit !== null && now.hit !== id && y === undefined; }, 2500);
+      await this.holdAt(q, async () => { if (!(await alive())) return true; const now = await this.project(await this.ev((i) => { const s = window.__game.app.play_.s.sim; return s.piecePos(s.members[i].piece); }, id)); return now.hit !== null && now.hit !== id && y === undefined; }, 2500);
     }
-    return (await this.memberState(id)) !== 'attached';
+    return !(await alive());
   }
   async settle(ms = 25000) {
     const t = Date.now(); let ok = 0;

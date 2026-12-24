@@ -450,7 +450,7 @@ export class Simulation {
         const fx = fixed[d.cls] ?? fixed[kinds];
         if (fx !== undefined) { d.s = fx; continue; }
         // 受保护建筑留足余量，只有真正被砸到才会坏
-        const t = targets[d.cls] ?? targets[kinds] ?? (sys.group !== 'main' ? 0.12 : kinds.includes('infill') ? 0.25 : 0.5);
+        const t = targets[d.cls] ?? targets[kinds] ?? (sys.group !== 'main' ? 0.06 : kinds.includes('infill') ? 0.25 : 0.5);
         const u = peak.get(d.cls)! / d.s;
         d.s *= clamp(u / t, 0.01, 6);
       }
@@ -1204,11 +1204,19 @@ export class Simulation {
       const fall = m === host ? 1 : 0.55 * spare * (1 - d / R);
       const dir = norm(sub(this.piecePos(m.piece), pos));
       const r = 0.45 + 0.28 * power;
-      const at = m === host ? pos : this.closest(m.piece, pos);
+      const at = m === host ? this.inset(m.piece, pos, r * 0.6) : this.closest(m.piece, pos);
       if (Simulation.shapeOf(m.def).kind === 'plate') this.dent(m, (P * fall) / (m.mat.toughness * plateFactor(m.def)), at, r * (m === host ? 1.25 : 1), 'blast', dir);
       else this.hurt(m, (P * fall) / (m.mat.toughness * sizeFactor(m.def)), 'blast', dir, at, r);
     }
     this.pendingBlast.push({ pos, power, tick: this.tick + 1 });
+  }
+
+  /** 贴在墙板边缘的药包按稍靠里的位置算，免得威力白白漏到墙外 */
+  private inset(pc: Piece, p: V3, r: number): V3 {
+    const q = this.pieceRot(pc), c = this.piecePos(pc), h = pc.half;
+    const l = qRot(qConj(q), sub(p, c));
+    const lim = (v: number, e: number): number => { const k = Math.max(0, e - r); return e < 0.4 ? v : clamp(v, -k, k); };
+    return add(c, qRot(q, v3(lim(l.x, h.x), l.y, lim(l.z, h.z))));
   }
 
   private closest(pc: Piece, p: V3): V3 {
@@ -1467,7 +1475,11 @@ export class Simulation {
         const tr = tool?.isVehicle ? 1.0 : (this.ball?.radius ?? 0.5);
         if (tool && Simulation.shapeOf(m.def).kind === 'plate') {
           this.dent(m, dmg * 1.6, this.closest(m.piece, tool.p), tr + 0.2, 'impact', norm(h.f));
-        } else this.hurt(m, dmg, 'impact', norm(h.f), tool ? this.closest(m.piece, tool.p) : undefined, tr + 0.25);
+        } else {
+          // 推土机推得动墙，撞断柱子要多来几下，车越重越快
+          const k = tool?.isVehicle ? 0.3 * (tool.mass / 8000) : 1;
+          this.hurt(m, dmg * k, 'impact', norm(h.f), tool ? this.closest(m.piece, tool.p) : undefined, tr + 0.25);
+        }
         if ((m.state as string) === 'gone' || (m.state as string) === 'split') for (const b of h.from) crushed.set(b, (crushed.get(b) ?? 0) + m.cap);
       }
     }

@@ -229,8 +229,8 @@ export function tower(): Built {
     });
   }
   void from;
-  block(bp, { x: -17.5, z: 0, w: 7, d: 8, floors: 3, h: 3, mat: 'brick', tint: 0xc98f6d, group: 'west' });
-  block(bp, { x: 17.5, z: 0, w: 7, d: 8, floors: 2, h: 3, mat: 'panel', tint: 0xb9c7d2, group: 'east' });
+  block(bp, { x: -19.5, z: 0, w: 7, d: 8, floors: 3, h: 3, mat: 'brick', tint: 0xc98f6d, group: 'west' });
+  block(bp, { x: 19.5, z: 0, w: 7, d: 8, floors: 2, h: 3, mat: 'panel', tint: 0xb9c7d2, group: 'east' });
   return {
     bp, key: [f.cols[0][1][1], f.cols[0][2][1], f.cols[0][1][2], f.cols[0][2][2]], minor: f.infill.slice(0, 5),
     targets: { 'column-ground': 0.38, 'column-column': 0.38, 'beam-column': 0.5 }, fixed: { 'beam-slab': 0.1 },
