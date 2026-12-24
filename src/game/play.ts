@@ -2,7 +2,7 @@ import type RAPIER_NS from '@dimforge/rapier3d-compat';
 import type * as THREE from 'three';
 import type { Sound } from '../audio/audio';
 import { MATERIALS } from '../core/materials';
-import { type V3, clamp, dist, v3 } from '../core/math';
+import { type V3, clamp, dist } from '../core/math';
 import type { RunResult } from '../economy/settle';
 import { type ToolId, breakerStats } from '../economy/tools';
 import type { LevelDef } from '../levels';
@@ -15,7 +15,8 @@ import { Input, type InputHost } from './input';
 import { HAMMER_HEIGHT, HAMMER_REACH, PICK_REACH, Session } from './session';
 import { Tutorial } from './tutorial';
 
-export const MAX_AWAKE = { low: 110, medium: 180, high: 260 } as const;
+/** 画质不改变物理：各档用同一个活动刚体上限，同样的打法得到同样的结果 */
+export const MAX_AWAKE = 200;
 
 export interface PlayHost {
   settings(): Settings;
@@ -59,7 +60,7 @@ export class Play implements HudHost, InputHost {
     private snd: Sound, private host: PlayHost, ui: HTMLElement, o: { sandbox: boolean; found: readonly string[] },
   ) {
     const q = host.settings().quality;
-    this.s = new Session(R, level, tools, runId, { sandbox: o.sandbox, found: o.found, maxAwake: MAX_AWAKE[q] });
+    this.s = new Session(R, level, tools, runId, { sandbox: o.sandbox, found: o.found, maxAwake: MAX_AWAKE });
     this.view = new View(renderer, this.s, q);
     this.hud = new Hud(this.s, this, ui);
     this.input = new Input(renderer.domElement, this, this.hud.stick, this.hud.knob);
@@ -117,11 +118,15 @@ export class Play implements HudHost, InputHost {
     }
   }
 
+  /** 手势平移：沿屏幕平面移动，上下拖动可以升降 */
   pan(dx: number, dy: number): void {
     const d = this.view.drone, k = d.dist * 0.0016;
-    const r = v3(Math.cos(d.yaw), 0, -Math.sin(d.yaw)), f = v3(Math.sin(d.yaw), 0, Math.cos(d.yaw));
-    d.t.x = clamp(d.t.x - (r.x * dx + f.x * dy) * k, -34, 40);
-    d.t.z = clamp(d.t.z - (r.z * dx + f.z * dy) * k, -30, 34);
+    const sp = Math.sin(d.pitch), cp = Math.cos(d.pitch);
+    this.moveDrone(-Math.cos(d.yaw) * dx * k - Math.sin(d.yaw) * dy * k * sp, dy * k * cp, Math.sin(d.yaw) * dx * k - Math.cos(d.yaw) * dy * k * sp);
+  }
+  private moveDrone(x: number, y: number, z: number): void {
+    const t = this.view.drone.t;
+    t.set(clamp(t.x + x, -34, 40), clamp(t.y + y, 1, Math.max(8, this.s.sim.height0)), clamp(t.z + z, -30, 34));
   }
 
   lockChanged(on: boolean): void {
@@ -138,7 +143,7 @@ export class Play implements HudHost, InputHost {
       case 'KeyV': this.act('drone'); return true;
       case 'KeyT': this.act('stress'); return true;
       case 'KeyG': this.act('slow'); return true;
-      case 'KeyE': this.act('interact'); return true;
+      case 'KeyE': if (this.drone && !this.s.driving) return false; this.act('interact'); return true;
       case 'KeyR': this.act('truck'); return true;
       case 'KeyB': this.act('detonate'); return true;
       case 'KeyZ': this.act('undo'); return true;
@@ -339,7 +344,12 @@ export class Play implements HudHost, InputHost {
       if (t || l) s.adjustBall(t * dt * 0.9, l * dt * 2.4);
     }
     const mv = i.move3(!holdBall);
-    if (this.drone && !driving) { if (mv.x || mv.z) this.pan(-mv.x * dt * 520, -mv.z * dt * 520); mv.x = mv.z = 0; mv.jump = false; }
+    if (this.drone && !driving) {
+      const D = this.view.drone, v = dt * D.dist * 0.75, sn = Math.sin(D.yaw), cs = Math.cos(D.yaw);
+      const up = (i.keys.has('KeyE') ? 1 : 0) - (i.keys.has('KeyQ') ? 1 : 0);
+      if (mv.x || mv.z || up) this.moveDrone((mv.x * cs + mv.z * sn) * v, up * v * 0.7, (-mv.x * sn + mv.z * cs) * v);
+      mv.x = mv.z = 0; mv.jump = false;
+    }
     this.acc += dt * this.scale;
     let n = 0;
     while (this.acc >= DT && n < 4) { this.tick(mv); this.acc -= DT; n++; }

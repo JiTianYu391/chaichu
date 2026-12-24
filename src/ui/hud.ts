@@ -173,7 +173,7 @@ export class Hud {
     c.toggle('fp', fp); c.toggle('driving', driving); c.toggle('touch', touch); c.toggle('locked', locked);
     this.lockTip.hidden = !needLock;
     this.cross.hidden = !(fp && (touch || locked)) || driving;
-    const k: [string, string][] = driving ? [['W A S D', '行驶'], ['E', '下车']] : fp ? [['W A S D', '走动'], ['Shift', '跑'], ['空格', '跳'], ['左键', '使用'], ['E', '互动'], ['V', '无人机'], ['Tab', '呼出鼠标']] : [['左键', '使用工具'], ['右键拖动', '转视角'], ['滚轮', '远近'], ['W A S D', '平移'], ['V', '回到地面']];
+    const k: [string, string][] = driving ? [['W A S D', '行驶'], ['E', '下车']] : fp ? [['W A S D', '走动'], ['Shift', '跑'], ['空格', '跳'], ['左键', '使用'], ['E', '互动'], ['V', '无人机'], ['Tab', '呼出鼠标']] : [['左键', '使用工具'], ['右键拖动', '转视角'], ['滚轮', '远近'], ['W A S D', '平移'], ['Q E', '升降'], ['V', '回到地面']];
     const sig = k.map((x) => x[1]).join();
     if (this.keysEl.dataset.sig !== sig) { this.keysEl.dataset.sig = sig; this.keysEl.replaceChildren(...k.map(([a, b]) => h('span', null, h('kbd', null, a), b))); }
   }

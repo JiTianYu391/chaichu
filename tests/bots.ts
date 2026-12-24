@@ -12,7 +12,7 @@ export const tools = (o: Partial<Record<ToolId, number>> = {}): Record<ToolId, n
 export class Bot {
   readonly s: Session;
   constructor(level: string, t: Record<ToolId, number>, runId = level) {
-    this.s = new Session(RAPIER, levelById(level)!, t, runId);
+    this.s = new Session(RAPIER, levelById(level)!, t, runId, { maxAwake: Number(process.env.MAXA) || 200 });
     this.wait(0.5);
   }
   wait(secs: number): void { for (let i = 0; i < secs * 60; i++) this.s.step(IDLE); }

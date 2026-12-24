@@ -95,6 +95,32 @@ class Driver {
     }
     return null;
   }
+  /** 无人机降到贴近地面的高度并拉近，方便点底层构件 */
+  async low(dist) {
+    const D = () => this.ev(() => { const d = window.__game.app.play_.view.drone; return { y: d.t.y, dist: d.dist }; });
+    if (this.touch) {
+      const T = (type, p) => this.cdp.send('Input.dispatchTouchEvent', { type, touchPoints: p });
+      const [w, h] = await this.ev(() => [innerWidth, innerHeight]);
+      for (let i = 0; i < 12 && (await D()).y > 3; i++) {
+        const y = h * 0.55; // 双指上推：视角中心下降
+        await T('touchStart', [{ x: w * 0.4, y, id: 1 }, { x: w * 0.6, y, id: 2 }]);
+        for (let k = 1; k <= 3; k++) await T('touchMove', [{ x: w * 0.4, y: y - k * 45, id: 1 }, { x: w * 0.6, y: y - k * 45, id: 2 }]);
+        await T('touchEnd', []);
+      }
+      for (let i = 0; i < 8 && (await D()).dist > dist; i++) {
+        const y = h * 0.4;
+        await T('touchStart', [{ x: w * 0.45, y, id: 1 }, { x: w * 0.55, y, id: 2 }]);
+        for (let k = 1; k <= 3; k++) await T('touchMove', [{ x: w * 0.45 - k * 20, y, id: 1 }, { x: w * 0.55 + k * 20, y, id: 2 }]);
+        await T('touchEnd', []);
+      }
+      return;
+    }
+    await this.p.keyboard.down('q');
+    for (let i = 0; i < 60 && (await D()).y > 3; i++) await sleep(50);
+    await this.p.keyboard.up('q');
+    await this.p.mouse.move(300, 200);
+    for (let i = 0; i < 20 && (await D()).dist > dist; i++) { await this.p.mouse.wheel(0, -100); await sleep(20); }
+  }
   /** 拖动转视角（弧度） */
   async orbit(yaw, pitch) {
     const [w, h] = await this.ev(() => [innerWidth, innerHeight]);

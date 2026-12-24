@@ -75,7 +75,7 @@ export interface Body {
   /** 本 tick 因接触损失的速度（m/s），即实际受到的冲量 / 质量 */
   dv: number;
   /** 定向倾倒初期绕残余支承边缘转动的塑性铰 */
-  hinge: { joint: RAPIER_NS.ImpulseJoint; at: V3; dir: V3; until: number } | null;
+  hinge: { joint: RAPIER_NS.ImpulseJoint; at: V3; dir: V3; until: number; tilt0: number } | null;
 }
 
 export interface Member {
@@ -685,17 +685,22 @@ export class Simulation {
     if (dot(sub(c, m), d) < edge - 0.1) return;
     const q = add(m, mul(d, edge));
     const at = v3(q.x, y, q.z);
-    const axis = cross(v3(0, 1, 0), d);
-    const R = this.R;
-    const joint = this.world.createImpulseJoint(R.JointData.revolute(at, sub(at, c), axis), this.pivot, b.rb, true);
-    b.rb.setAngvel(mul(axis, 0.06), true);
-    b.hinge = { joint, at, dir: d, until: this.tick + 900 };
+    this.setHinge(b, at, d, 0, this.tick + 900);
+    b.rb.setAngvel(mul(cross(v3(0, 1, 0), d), 0.06), true);
   }
+
+  private setHinge(b: Body, at: V3, dir: V3, tilt0: number, until: number): void {
+    // 新建刚体的姿态总是单位旋转，两端可以共用同一根轴
+    const joint = this.world.createImpulseJoint(this.R.JointData.revolute(at, sub(at, b.p), cross(v3(0, 1, 0), dir)), this.pivot, b.rb, true);
+    b.hinge = { joint, at, dir, until, tilt0 };
+  }
+
+  private tiltOf(b: Body): number { return (b.hinge?.tilt0 ?? 0) + Math.acos(clamp(qRot(b.q, v3(0, 1, 0)).y, -1, 1)); }
 
   private updateHinges(): void {
     for (const b of this.bodies) {
       if (!b.hinge) continue;
-      const tilt = Math.acos(clamp(qRot(b.q, v3(0, 1, 0)).y, -1, 1));
+      const tilt = this.tiltOf(b);
       if (tilt < 0.34 && this.tick < b.hinge.until) continue;
       this.world.removeImpulseJoint(b.hinge.joint, true);
       b.hinge = null;
@@ -1645,8 +1650,11 @@ export class Simulation {
     }
     comps.sort((x, y) => y.length - x.length);
     const vels = comps.map(vel);
+    const hinge = b.hinge, tilt = this.tiltOf(b), M = b.mass;
     comps.forEach((comp, i) => {
-      this.spawnBody(comp.map((id) => this.members[id].piece), vels[i].lv, vels[i].av);
+      const n = this.spawnBody(comp.map((id) => this.members[id].piece), vels[i].lv, vels[i].av);
+      // 倾倒途中掉下零件，主体仍绕原来的铰线继续转
+      if (hinge && n.mass > M * 0.6) this.setHinge(n, hinge.at, hinge.dir, tilt, hinge.until);
     });
   }
 
