@@ -50,10 +50,11 @@ export class App implements UiHost {
     this.last = t;
     if (this.lost) return;
     if (this.play_) this.play_.frame(dt);
-    else if (this.backdrop) this.backdrop.v.frame(dt, 1);
+    else if (this.backdrop && this.showing) this.backdrop.v.frame(dt, 1); // 公司终端盖满屏幕时不必渲染背后的场景
     this.onFrame?.();
   };
   onFrame: (() => void) | null = null;
+  private showing = false;
 
   private resize(): void {
     const w = innerWidth, hh = innerHeight;
@@ -66,6 +67,7 @@ export class App implements UiHost {
   private screen(e: HTMLElement | null): void {
     this.ui.querySelectorAll('.screen').forEach((x) => x.remove());
     if (e) { this.ui.append(e); e.scrollTop = 0; }
+    this.showing = !!e?.classList.contains('menu');
     this.renderer.domElement.classList.toggle('blur', !!e && !e.classList.contains('menu'));
   }
 
@@ -99,7 +101,7 @@ export class App implements UiHost {
     this.screen(mainMenu(this, this.note));
   }
 
-  terminal(tab: Tab = 'jobs'): void { this.leave(); if (!this.backdrop) this.menu(); this.snd.ui(tab === 'mail' ? 'mail' : 'click'); this.note = null;
+  terminal(tab: Tab = 'jobs'): void { this.leave(); this.snd.ui(tab === 'mail' ? 'mail' : 'click'); this.note = null;
     const t = terminal(this, tab);
     // 手机上第一次打开邮件时直接展开正文
     if (tab === 'mail' && this.save().mailsRead.length <= 1) t.classList.add('detail');

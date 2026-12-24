@@ -111,7 +111,7 @@ export class Play implements HudHost, InputHost {
   }
 
   zoom(f: number): void {
-    if (this.drone && !this.s.driving) { this.view.drone.dist = clamp(this.view.drone.dist * (1 + f * 0.09), 6, 90); return; }
+    if (this.drone && !this.s.driving) { this.view.drone.dist = clamp(this.view.drone.dist * (1 + f * 0.09), 6, Math.max(90, this.s.sim.height0 * 1.9)); return; }
     if (this.cur === 'blast') { const B = this.hud.blast; if (this.input.keys.has('ShiftLeft')) B.power = clamp(B.power - Math.sign(f), 1, this.s.blast.maxPower); else B.delay = clamp(Math.round((B.delay - Math.sign(f) * 0.05) * 100) / 100, 0, 10); return; }
     if (this.cur === 'ball' && this.s.sim.ball?.mode === 'hold') { this.s.sim.setBallAngle(this.s.sim.ball.angle - f * 0.08); return; }
     const i = TOOL_ORDER.indexOf(this.cur);
@@ -129,7 +129,8 @@ export class Play implements HudHost, InputHost {
   }
   private moveDrone(x: number, y: number, z: number): void {
     const t = this.view.drone.t;
-    t.set(clamp(t.x + x, -34, 40), clamp(t.y + y, 1, Math.max(8, this.s.sim.height0)), clamp(t.z + z, -30, 34));
+    const E = Math.max(0, (this.s.level.radius ?? 14) - 14) + (this.s.level.zone ? Math.max(0, this.s.level.zone.cx + this.s.level.zone.hx - 34) : 0);
+    t.set(clamp(t.x + x, -34 - E, 40 + E), clamp(t.y + y, 1, Math.max(8, this.s.sim.height0)), clamp(t.z + z, -30 - E, 34 + E));
   }
 
   lockChanged(on: boolean): void {
@@ -150,6 +151,7 @@ export class Play implements HudHost, InputHost {
       case 'KeyR': this.act('truck'); return true;
       case 'KeyB': this.act('detonate'); return true;
       case 'KeyZ': this.act('undo'); return true;
+      case 'KeyF': if (this.cur !== 'blast') return false; this.act('fill'); return true;
       case 'KeyX': this.removeAimed(); return true;
       case 'Tab': if (this.input.locked) { this.freeMouse = true; this.input.exitLock(); } else this.input.requestLock(); return true;
     }
@@ -177,6 +179,13 @@ export class Play implements HudHost, InputHost {
       case 'preview': this.view.preview(); this.snd.ui('click'); break;
       case 'detonate': this.detonate(); break;
       case 'undo': { const c = s.sim.charges[s.sim.charges.length - 1]; if (c && s.sim.detonateTick < 0) { s.sim.removeCharge(c.id); this.snd.ui('back'); } break; }
+      case 'fill': {
+        if (s.sim.charges.length === 0 || s.sim.detonateTick >= 0) break;
+        const n = s.fillCharges(this.hud.blast.step);
+        this.hud.toast(n ? `照着上一个点位，又布了 ${n} 处` : !s.sandbox && s.sim.charges.length >= s.blast.slots ? `点位用完了，最多 ${s.blast.slots} 个` : '这一层没有别的同类构件了', n ? 'info' : 'warn');
+        this.snd.ui(n ? 'place' : 'error');
+        break;
+      }
       case 'clear': for (const c of [...s.sim.charges]) s.sim.removeCharge(c.id); break;
       case 'ballSwing': if (s.swingBall()) this.snd.swoosh(); break;
       case 'ballRelease': s.sim.releaseBall(); break;
@@ -306,7 +315,7 @@ export class Play implements HudHost, InputHost {
     if (--this.guideT > 0) return;
     this.guideT = 5;
     if (s.nearTruck && !s.driving) { this.path = []; this.view.guide(null); return; }
-    this.path = truckPath(s.sim, s.driving && s.vehicle ? s.vehicle.body.p : s.player.pos, s.level.truck.pos);
+    this.path = truckPath(s.sim, s.driving && s.vehicle ? s.vehicle.body.p : s.player.pos, s.level.truck.pos, s.level.mounds);
     this.view.guide(this.path);
   }
 

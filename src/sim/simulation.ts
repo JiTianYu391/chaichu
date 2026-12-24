@@ -175,6 +175,8 @@ export interface SimOptions {
   /** 开工前就有的损伤（构件下标 → 0..1）：强度按完好时设计，随后才削弱 */
   wear?: Record<number, number>;
   groundHalf?: number;
+  /** 固定不动的凸体（土坡、瓦砾堆）的顶点 */
+  solids?: Float32Array[];
 }
 
 export interface Metrics {
@@ -249,10 +251,12 @@ export class Simulation {
     this.world = new R.World({ x: 0, y: -9.81, z: 0 });
     this.world.timestep = DT;
     this.events = new R.EventQueue(true);
-    const gh = opt.groundHalf ?? 120;
+    const gh = opt.groundHalf ?? 260;
     const gb = this.world.createRigidBody(R.RigidBodyDesc.fixed());
     this.pivot = gb;
     this.world.createCollider(R.ColliderDesc.cuboid(gh, 1, gh).setTranslation(0, -1, 0).setFriction(0.8), gb);
+
+    for (const pts of opt.solids ?? []) { const d = R.ColliderDesc.convexHull(pts); if (d) this.world.createCollider(d.setFriction(0.9), gb); }
 
     const groups = [...new Set(bp.members.map((m) => m.group))];
     const bodyOf = new Map<string, Body>();
@@ -689,7 +693,7 @@ export class Simulation {
   private hingeTopple(b: Body, comp: number[]): void {
     const inside = new Set(comp);
     const slim = (m: Member): boolean => m.def.kind === 'ring' || m.def.kind === 'leg';
-    const ps: { p: V3; J: JointDef }[] = [];
+    const ps: { p: V3; J: JointDef; m: Member }[] = [];
     for (const id of comp) {
       for (const jid of this.members[id].joints) {
         const J = this.joints[jid];
@@ -701,7 +705,7 @@ export class Simulation {
         if (o >= 0 && (inside.has(o) || this.members[o].state !== 'attached' || this.members[o].def.pos.y > this.members[id].def.pos.y)) continue;
         // 悬在旁边、脚下已经没有东西的残块不算支承
         if (o >= 0 && !this.members[o].joints.some((k) => { const Q = this.joints[k]; const u = Q.def.a === o ? Q.def.b : Q.def.a; return Q.alive && Math.abs(Q.def.n.y) > 0.7 && (u < 0 || this.members[u].def.pos.y < this.members[o].def.pos.y); })) continue;
-        ps.push({ p: J.def.p, J: J.def });
+        ps.push({ p: J.def.p, J: J.def, m: this.members[id] });
       }
     }
     if (ps.length === 0) return;
@@ -716,7 +720,14 @@ export class Simulation {
       const x = dot(sub(p, m), d) + 0.5 * (J.w * Math.abs(dot(J.t1, d)) + J.h * Math.abs(dot(J.t2, d))) + 0.03;
       if (x > edge) { edge = x; y = p.y; }
     }
-    if (dot(sub(c, m), d) < edge - 0.1) return;
+    const ecc = dot(sub(c, m), d);
+    if (ecc < edge - 0.1) {
+      // 重心还压在支承范围内。细高的筒体偏心受压时，前缘先被压碎，支点一路退到重心后面，照样朝缺口倒
+      const top = comp.reduce((h, id) => Math.max(h, this.members[id].def.pos.y), 0) - y;
+      if (ps.some((o) => o.m.def.kind !== 'ring') || top < edge * 6 || ecc < edge * 0.45) return;
+      edge = ecc - 0.12;
+      for (const o of ps) if (dot(sub(o.p, m), d) > edge) this.hurt(o.m, 9, 'load', d);
+    }
     const q = add(m, mul(d, edge));
     const at = v3(q.x, y, q.z);
     this.setHinge(b, at, d, 0, this.tick + 900);
@@ -1052,6 +1063,21 @@ export class Simulation {
 
   // 铁球 ---------------------------------------------------------------
 
+  /** 铁球沿 dir 打向 target 时，后拉的弧线上有多少是空的（0..1） */
+  ballRoom(target: V3, dir: V3, radius: number, rope: number): number {
+    const d = norm(v3(dir.x, 0, dir.z)), low = sub(target, mul(d, radius + 0.1));
+    const ty = Math.max(radius + 0.15, low.y) + rope, shape = new this.R.Ball(radius * 0.96), N = 8;
+    let free = 0;
+    for (let i = 0; i < N; i++) {
+      const a = (i / (N - 1)) * 1.25, s = Math.sin(a) * rope;
+      const hit = this.world.intersectionWithShape(v3(low.x - d.x * s, ty - Math.cos(a) * rope, low.z - d.z * s), { x: 0, y: 0, z: 0, w: 1 }, shape, undefined, undefined, undefined, undefined,
+        (c) => { const p = this.byCollider.get(c.handle); return !!p && !p.body.isBall && !p.body.item && (!p.body.dynamic || p.body.mass > 2000); });
+      if (hit) break;
+      free++;
+    }
+    return free / N;
+  }
+
   /** 放置吊车与铁球。target 为撞击点，dir 为水平冲击方向 */
   placeBall(target: V3, dir: V3, radius: number, mass: number, rope: number): void {
     this.removeBall();
@@ -1381,7 +1407,7 @@ export class Simulation {
           if (calm !== b.calm) { b.calm = calm; b.rb.setLinearDamping(calm ? 3 : 0.05); b.rb.setAngularDamping(calm ? 5 : b.pieces.length === 1 ? 0.6 : 0.15); }
         }
       }
-      if (p.y < -20 || Math.abs(p.x) > 110 || Math.abs(p.z) > 110) dead.push(b);
+      if (p.y < -20 || Math.abs(p.x) > 240 || Math.abs(p.z) > 240) dead.push(b);
     }
     for (const b of buckled) for (const pc of [...b.pieces]) if (pc.member) this.hurt(pc.member, 2, 'load');
     this.awake = awake;

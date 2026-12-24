@@ -1,6 +1,6 @@
-import { type V3, norm, sub, v3 } from '../core/math';
+import { norm, sub, v3 } from '../core/math';
 import { Blueprint, type FrameIndex, buildFrame, gableRoof } from '../sim/blueprint';
-import { block, gusset, pierWall, polar, ringBeam, yaw } from './parts';
+import { block, grow, gusset, pierWall, polar, ringBeam, yaw } from './parts';
 
 export interface Built {
   bp: Blueprint;
@@ -59,32 +59,32 @@ export function brickHouse(): Built {
   };
 }
 
-/** 2. 立体车库：两层型钢框架 */
+/** 2. 立体车库：三层型钢框架 */
 export function garage(): Built {
   const bp = new Blueprint();
   const f = buildFrame(bp, {
-    x: 0, z: 0, xs: [-7.8, -2.6, 2.6, 7.8], zs: [-5, 0, 5], floors: 2, h: 3, col: 0.34,
-    beamW: 0.26, beamH: 0.38, slabT: 0.2, colMat: 'steel', beamMat: 'steel',
+    x: 0, z: 0, xs: [-11.2, -5.6, 0, 5.6, 11.2], zs: [-5.6, 0, 5.6], floors: 3, h: 3, col: 0.36,
+    beamW: 0.28, beamH: 0.42, slabT: 0.2, colMat: 'steel', beamMat: 'steel',
     facade: (fl, side) => (side === 'z+' && fl === 0 ? null : { mat: 'panel', height: fl === 0 ? 0.42 : 0.4, tint: 0xd9b44a }),
   });
   return {
-    bp, key: [f.cols[0][1][1], f.cols[0][2][1]], minor: f.infill.slice(0, 4),
+    bp, key: [f.cols[0][1][1], f.cols[0][2][1], f.cols[0][3][1]], minor: f.infill.slice(0, 4),
     targets: { 'column-ground': 0.25, 'column-column': 0.25, 'beam-column': 0.3 }, fixed: { 'beam-slab': 0.05 },
   };
 }
 
-/** 3. 办公楼：四层混凝土框架 + 窗墙，东侧紧邻一栋小楼 */
+/** 3. 办公楼：五层混凝土框架 + 窗墙，东侧紧邻一栋小楼 */
 export function office(): Built {
   const bp = new Blueprint();
   const f = buildFrame(bp, {
-    x: 0, z: 0, xs: [-7.5, -2.5, 2.5, 7.5], zs: [-4.6, 0, 4.6], floors: 4, h: 3.1, col: 0.44,
-    beamW: 0.3, beamH: 0.42, slabT: 0.18, colMat: 'concrete', beamMat: 'concrete',
-    facade: (fl, side, bay) => (fl === 0 && side === 'z+' && bay === 1 ? null
+    x: 0, z: 0, xs: [-11.2, -5.6, 0, 5.6, 11.2], zs: [-5.2, 0, 5.2], floors: 5, h: 3.2, col: 0.52,
+    beamW: 0.32, beamH: 0.48, slabT: 0.18, colMat: 'concrete', beamMat: 'concrete',
+    facade: (fl, side, bay) => (fl === 0 && side === 'z+' && (bay === 1 || bay === 2) ? null
       : side === 'x-' || side === 'x+' ? { mat: 'panel', skin: 'window' } : { mat: 'glass', skin: 'curtain' }),
   });
-  block(bp, { x: 16.2, z: 0, w: 7, d: 8, floors: 3, h: 3, mat: 'brick', tint: 0xd9c3a0, group: 'north' });
+  block(bp, { x: 22, z: 0, w: 8, d: 11, floors: 4, h: 3, mat: 'brick', tint: 0xd9c3a0, group: 'north' });
   return {
-    bp, key: [f.cols[0][1][1], f.cols[0][2][1]], minor: f.infill.slice(0, 5),
+    bp, key: [f.cols[0][1][1], f.cols[0][2][1], f.cols[0][3][1]], minor: f.infill.slice(0, 5),
     targets: { 'column-ground': 0.25, 'column-column': 0.25, 'beam-column': 0.35 }, fixed: { 'beam-slab': 0.1 },
   };
 }
@@ -92,7 +92,7 @@ export function office(): Built {
 /** 4. 水塔：六根钢腿 + 交叉撑 + 满水的水箱 */
 export function waterTower(): Built {
   const bp = new Blueprint();
-  const N = 6, tiers = 3, th = 3.8;
+  const N = 6, tiers = 3, th = 4.4;
   const rAt = (k: number): number => 3.4 - k * 0.32;
   const ang = (i: number): number => (Math.PI * 2 * i) / N;
   const legs: number[][] = [];
@@ -152,23 +152,24 @@ export function waterTower(): Built {
     bp.connect(w, cap, v3(p.x * 0.95, top + 0.4 + wh, p.z * 0.95), v3(0, 1, 0), 0.3, 0.3);
   }
   // 西侧泵房与南侧温室不能砸
-  block(bp, { x: -10.5, z: 0, w: 5, d: 6, floors: 1, h: 3, mat: 'brick', tint: 0xcfa98a, group: 'pump' });
-  block(bp, { x: 0, z: 12.4, w: 9, d: 5, floors: 1, h: 2.8, mat: 'panel', tint: 0xdfe8dc, group: 'green' });
+  grow(bp, 1.25);
+  block(bp, { x: -15.8, z: 0, w: 7, d: 9, floors: 1, h: 3.2, mat: 'brick', tint: 0xcfa98a, group: 'pump' });
+  block(bp, { x: 0, z: 18.6, w: 13, d: 7, floors: 1, h: 3, mat: 'panel', tint: 0xdfe8dc, group: 'green' });
   // 东侧三条腿：正东一条，两侧各一条
   const east = legs[0].filter((_, i) => Math.cos(ang(i)) > 0.2);
   return {
     bp, key: east, minor: [braces[12], braces[14]],
     // 支腿根部最弱，其余部位更强：切断东侧支腿后沿柱脚整体转倒，而不是水箱先从平台上滑落
     targets: { 'ground-leg': 0.4, 'leg-leg': 0.06, 'leg-slab': 0.06 },
-    fixed: { 'beam-leg': 0.015, 'brace-leg': 0.015, 'slab-tank': 0.3, 'tank-tank': 0.3, 'roof-tank': 0.3 },
+    fixed: { 'beam-leg': 0.0225, 'brace-leg': 0.0225, 'slab-tank': 0.45, 'tank-tank': 0.45, 'roof-tank': 0.45 },
   };
 }
 
 /** 5. 砖烟囱：逐圈砌筑，东侧是唯一可倒的空地 */
 export function chimney(): Built {
   const bp = new Blueprint();
-  const N = 10, rings = 13, rh = 1.9, t = 0.42;
-  const R = (k: number): number => 2.05 - k * 0.062;
+  const N = 12, rings = 17, rh = 1.8, t = 0.36;
+  const R = (k: number): number => 2.1 - k * 0.05;
   const ids: number[][] = [];
   for (let k = 0; k < rings; k++) {
     ids.push([]);
@@ -189,54 +190,52 @@ export function chimney(): Built {
       bp.connect(ids[k][i], ids[k][(i + 1) % N], p, polar(1, a + Math.PI / 2, 0), rh, t, { t1: v3(0, 1, 0), cls: 'main:hoop' });
     }
   }
-  block(bp, { x: -11, z: 0, w: 6, d: 7, floors: 2, h: 3, mat: 'brick', tint: 0xd8b48c, group: 'west' });
-  block(bp, { x: 0, z: -11.5, w: 8, d: 5, floors: 2, h: 3, mat: 'panel', tint: 0xc9d3dc, group: 'northside' });
-  block(bp, { x: 0, z: 11.5, w: 8, d: 5, floors: 1, h: 3.2, mat: 'brick', tint: 0xcf9f7a, group: 'south' });
+  grow(bp, 1.45);
+  block(bp, { x: -16, z: 0, w: 8, d: 11, floors: 3, h: 3, mat: 'brick', tint: 0xd8b48c, group: 'west' });
+  block(bp, { x: 0, z: -17, w: 13, d: 7, floors: 3, h: 3, mat: 'panel', tint: 0xc9d3dc, group: 'northside' });
+  block(bp, { x: 0, z: 17, w: 13, d: 7, floors: 2, h: 3.2, mat: 'brick', tint: 0xcf9f7a, group: 'south' });
   // 东侧六块（缺口位置）：全部去掉后支撑边缘退到重心后方约 0.6 m，必然向东倾倒
   const east = ids[0].filter((_, i) => Math.cos((Math.PI * 2 * (i + 0.5)) / N) > -0.1);
   return {
     bp, key: east, minor: [ids[rings - 1][3]],
     // 底圈上沿的砖缝承受全部自重与倾覆弯矩，是最先开裂的薄弱面；
     // 上部筒身有环向钢箍，基础有锚固，都更强。底圈开缺口后就沿这道缝整体倾倒
-    targets: { 'base-seam': 0.2 }, fixed: { 'ground-ring': 8, 'ring-ring': 0.45, hoop: 1, mono: 4 },
+    targets: { 'base-seam': 0.2 }, fixed: { 'ground-ring': 8, 'ring-ring': 0.65, hoop: 1.45, mono: 4 },
   };
 }
 
-/** 6. 高层楼：十层框架 + 核心筒，两侧都是邻楼 */
+/** 6. 高层楼：十三层框架 + 核心筒，两侧都是邻楼 */
 export function tower(): Built {
   const bp = new Blueprint();
-  const floors = 10, h = 3;
-  const xs = [-6.3, -2.1, 2.1, 6.3], zs = [-4.4, 0, 4.4];
+  const floors = 13, h = 3.2, cw = 4;
+  const xs = [-9, -3, 3, 9], zs = [-5.6, 0, 5.6];
   const f: FrameIndex = buildFrame(bp, {
-    x: 0, z: 0, xs, zs, floors, h, col: 0.6, beamW: 0.34, beamH: 0.45, slabT: 0.18,
+    x: 0, z: 0, xs, zs, floors, h, col: 0.76, beamW: 0.38, beamH: 0.56, slabT: 0.2,
     colMat: 'concrete', beamMat: 'concrete',
     facade: (fl, side, bay) => (fl === 0 ? (side === 'z+' ? null : { mat: 'panel', tint: 0x8a8f98 })
       : side === 'x-' || side === 'x+' ? { mat: 'panel', skin: 'window', tint: 0xcfd4da }
         : (fl + bay) % 5 === 4 ? null : { mat: 'glass', skin: 'curtain' }),
   });
   // 核心筒：中间跨两道剪力墙，逐层上下连接
-  const from = bp.members.length;
   const core: number[][] = [];
   for (let k = 0; k < floors; k++) {
     core.push([]);
-    for (const x of [-1.15, 1.15]) core[k].push(bp.box('wall', 'concrete', x, k * h + (h - 0.18) / 2, -2.2, 0.24, h - 0.18, 3.0));
+    for (const x of [-1.6, 1.6]) core[k].push(bp.box('wall', 'concrete', x, k * h + (h - 0.2) / 2, -2.8, 0.3, h - 0.2, cw));
   }
   for (let k = 0; k < floors; k++) {
     core[k].forEach((id, s) => {
       const p = bp.members[id].pos;
-      if (k === 0) bp.connect(id, -1, v3(p.x, 0, p.z), v3(0, -1, 0), 0.24, 3, { t1: v3(1, 0, 0) });
+      if (k === 0) bp.connect(id, -1, v3(p.x, 0, p.z), v3(0, -1, 0), 0.3, cw, { t1: v3(1, 0, 0) });
       const slab = f.slabs[k * 6 + 2]; // 中跨、北侧楼板
-      bp.connect(id, slab, v3(p.x, (k + 1) * h - 0.18, p.z), v3(0, 1, 0), 0.24, 3, { t1: v3(1, 0, 0) });
-      if (k + 1 < floors) bp.connect(slab, core[k + 1][s], v3(p.x, (k + 1) * h, p.z), v3(0, 1, 0), 0.24, 3, { t1: v3(1, 0, 0) });
+      bp.connect(id, slab, v3(p.x, (k + 1) * h - 0.2, p.z), v3(0, 1, 0), 0.3, cw, { t1: v3(1, 0, 0) });
+      if (k + 1 < floors) bp.connect(slab, core[k + 1][s], v3(p.x, (k + 1) * h, p.z), v3(0, 1, 0), 0.3, cw, { t1: v3(1, 0, 0) });
     });
   }
-  void from;
-  block(bp, { x: -19.5, z: 0, w: 7, d: 8, floors: 3, h: 3, mat: 'brick', tint: 0xc98f6d, group: 'west' });
-  block(bp, { x: 19.5, z: 0, w: 7, d: 8, floors: 2, h: 3, mat: 'panel', tint: 0xb9c7d2, group: 'east' });
+  block(bp, { x: -26, z: 0, w: 9, d: 13, floors: 5, h: 3, mat: 'brick', tint: 0xc98f6d, group: 'west' });
+  block(bp, { x: 26, z: 0, w: 9, d: 13, floors: 4, h: 3, mat: 'panel', tint: 0xb9c7d2, group: 'east' });
   return {
     bp, key: [f.cols[0][1][1], f.cols[0][2][1], f.cols[0][1][2], f.cols[0][2][2]], minor: f.infill.slice(0, 5),
     targets: { 'column-ground': 0.38, 'column-column': 0.38, 'beam-column': 0.5 }, fixed: { 'beam-slab': 0.1 },
   };
 }
 
-export const horizontal = (a: V3): V3 => norm(v3(a.x, 0, a.z));

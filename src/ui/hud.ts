@@ -6,7 +6,7 @@ import type { Charge } from '../sim/simulation';
 import { button, h, icon, money } from './dom';
 
 export type HudAction =
-  | 'pause' | 'drone' | 'stress' | 'slow' | 'truck' | 'interact' | 'preview' | 'detonate' | 'undo' | 'clear'
+  | 'pause' | 'drone' | 'stress' | 'slow' | 'truck' | 'interact' | 'preview' | 'detonate' | 'undo' | 'clear' | 'fill'
   | 'ballSwing' | 'ballRelease' | 'ballRemove' | 'dozer';
 
 export interface HudHost {
@@ -286,7 +286,8 @@ export class Hud {
       const kids: (Node | null)[] = [
         h('div', { class: 'row' }, num('威力', String(B.power), () => { B.power = Math.max(1, B.power - 1); }, () => { B.power = Math.min(st.maxPower, B.power + 1); }), num('延时', `${B.delay.toFixed(2)}s`, () => { B.delay = r2(Math.max(0, B.delay - 0.05)); }, () => { B.delay = r2(Math.min(10, B.delay + 0.05)); })),
         h('div', { class: 'row' }, num('每点递增', `${B.step.toFixed(2)}s`, () => { B.step = r2(Math.max(0, B.step - 0.05)); }, () => { B.step = r2(Math.min(2, B.step + 0.05)); }), h('span', { class: 'cnt' }, s.sandbox ? `${cs.length} 点` : `${cs.length}/${st.slots} 点 · ${money(s.chargeCost())}`)),
-        cs.length ? h('details', { open: wasOpen }, h('summary', null, '点位与起爆顺序'), h('ol', null, order.map(item))) : h('p', { class: 'tip' }, '点构件布点，编号就是起爆顺序。'),
+        cs.length ? h('details', { open: wasOpen }, h('summary', null, '点位与起爆顺序'), h('ol', null, order.map(item))) : h('p', { class: 'tip' }, '点构件布点，编号就是起爆顺序。布好一个，可以照样铺满同一层。'),
+        cs.length ? h('div', { class: 'row' }, button('同层铺满（F）', () => host.act('fill'), { cls: 'small ghost', icon: 'plus', disabled: armed, id: 'fill' })) : null,
         h('div', { class: 'row' }, button('预览', () => host.act('preview'), { cls: 'small ghost', icon: 'play', disabled: !cs.length || armed }), button('撤销', () => host.act('undo'), { cls: 'small ghost', icon: 'back', disabled: !cs.length || armed }), button(armed ? '起爆中' : '起爆', () => host.act('detonate'), { cls: 'small danger', icon: 'bolt', disabled: !cs.length || armed, id: 'detonate' })),
       ];
       P.replaceChildren(...kids.filter((x): x is Node => !!x));

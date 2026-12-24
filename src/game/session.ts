@@ -8,7 +8,7 @@ import type RAPIER_NS from '@dimforge/rapier3d-compat';
 import { type V3, add, clamp, cross, dist, len, mul, norm, qRot, sub, v3 } from '../core/math';
 import { ballStats, blastStats, breakerStats, dozerStats, hammerStats, type ToolId } from '../economy/tools';
 import type { RunResult } from '../economy/settle';
-import type { ItemDef, Ladder, LevelDef } from '../levels';
+import { type ItemDef, type Ladder, type LevelDef, moundHull } from '../levels';
 import { type Body, type Charge, DT, type FxEvent, type Piece, Simulation } from '../sim/simulation';
 
 export type Phase = 'plan' | 'alarm' | 'done';
@@ -150,7 +150,7 @@ export class Session {
     this.sandbox = !!o.sandbox;
     this.decor = built.bp.decor;
     this.solids = siteProps(level).filter((o) => o.hx > 0);
-    this.sim = new Simulation(R, built.bp, { targets: built.targets, fixed: built.fixed, wear: built.wear, maxAwake: o.maxAwake });
+    this.sim = new Simulation(R, built.bp, { targets: built.targets, fixed: built.fixed, wear: built.wear, maxAwake: o.maxAwake, solids: level.mounds?.map(moundHull) });
     for (const def of level.items) {
       if (this.sandbox || (o.found?.includes(def.id) && !def.clue)) continue;
       if (o.found?.includes(def.id)) continue;
@@ -206,6 +206,10 @@ export class Session {
     const t = this.level.truck, p = this.player.pos;
     this.pushOut(t.pos.x, t.pos.z, t.yaw, 1.3, 2.95, 1.6);
     for (const o of this.solids) if (Math.abs(o.x - p.x) < 8 && Math.abs(o.z - p.z) < 8) this.pushOut(o.x, o.z, o.ry, o.hx + 0.3, o.hz + 0.3, 1.9);
+    for (const m of this.level.mounds ?? []) { // 土坡：贴着坡脚滑开
+      const dx = (p.x - m.x) / m.rx, dz = (p.z - m.z) / m.rz, l = Math.hypot(dx, dz), k = 0.93;
+      if (l < k && l > 0.01 && p.y < 2) this.player.shift(m.x + (dx / l) * k * m.rx, m.z + (dz / l) * k * m.rz);
+    }
   }
   private readonly solids: SiteProp[];
   private pushOut(x: number, z: number, yaw: number, hx: number, hz: number, h: number): void {
@@ -270,7 +274,18 @@ export class Session {
     const h = this.sim.pick(o, d);
     if (!h) return null;
     const dir = Math.abs(h.normal.y) > 0.8 ? norm(v3(d.x, 0, d.z)) : norm(v3(-h.normal.x, 0, -h.normal.z));
-    this.sim.placeBall(h.point, dir, st.radius, st.mass, st.rope);
+    // 正对着打最狠；但点在柱子窄边上时，正对的方向会贴着墙摆空。后拉路线被挡就向两侧找一条空的
+    let best = { at: h.point, dir, room: this.sim.ballRoom(h.point, dir, st.radius, st.rope) };
+    const side = Math.sign(dir.x * d.z - dir.z * d.x) || 1; // 先往玩家看过来的那一侧转
+    for (let k = 1; k <= 12 && best.room < 1; k++) {
+      const a = Math.ceil(k / 2) * (Math.PI / 12) * 1.25 * (k % 2 ? side : -side), c = Math.cos(a), s = Math.sin(a);
+      const e = v3(dir.x * c - dir.z * s, 0, dir.x * s + dir.z * c);
+      const q = this.sim.pick(sub(v3(h.point.x + dir.x * 0.1, h.point.y, h.point.z + dir.z * 0.1), mul(e, 8)), e, 12);
+      if (!q || q.piece !== h.piece) continue;
+      const room = this.sim.ballRoom(q.point, e, st.radius, st.rope);
+      if (room > best.room) best = { at: q.point, dir: e, room };
+    }
+    this.sim.placeBall(best.at, best.dir, st.radius, st.mass, st.rope);
     return h;
   }
 
@@ -303,6 +318,30 @@ export class Session {
     const h = this.sim.pick(o, d, maxDist);
     if (!h || !h.piece.member) return null;
     return this.sim.addCharge(h.piece, h.point, h.normal, clamp(Math.round(power), 1, st.maxPower), clamp(delay, 0, 10));
+  }
+
+  /**
+   * 以最后一个点位为样板，在同一层、同类的其余承重构件上照样布点；step 为由近到远每点递增的延时。
+   * 返回新布的数量，点位不够时布到满为止。
+   */
+  fillCharges(step: number): number {
+    const cs = this.sim.charges, ref = cs[cs.length - 1], m0 = ref?.piece.member;
+    if (!m0) return 0;
+    const cap = this.sandbox ? Infinity : this.blast.slots, used = new Set(cs.map((c) => c.piece.member?.id));
+    const p0 = this.sim.piecePos(ref.piece), f = ref.lp.y / Math.max(0.1, m0.def.half.y);
+    const near = (a: number, b: number, k: number): boolean => Math.abs(a - b) <= k * Math.max(a, b) + 0.05;
+    const todo = this.sim.members.filter((m) => m.state === 'attached' && m.def.group === 'main' && m.def.kind === m0.def.kind && m.def.mat === m0.def.mat && !used.has(m.id) && Math.abs(this.sim.piecePos(m.piece).y - p0.y) < 0.7 && near(m.def.half.y, m0.def.half.y, 0.3))
+      .map((m) => ({ m, d: dist(this.sim.piecePos(m.piece), p0) })).sort((a, b) => a.d - b.d);
+    let n = 0;
+    for (const { m } of todo) {
+      if (cs.length >= cap) break;
+      const h = m.def.half, l = v3(clamp(ref.lp.x, -h.x, h.x), f * h.y, clamp(ref.lp.z, -h.z, h.z));
+      // 贴在与样板相同的那个面上
+      if (Math.abs(ref.ln.x) > 0.7) l.x = Math.sign(ref.ln.x) * h.x; else if (Math.abs(ref.ln.z) > 0.7) l.z = Math.sign(ref.ln.z) * h.z;
+      const q = this.sim.pieceRot(m.piece), at = add(this.sim.piecePos(m.piece), qRot(q, l));
+      if (this.sim.addCharge(m.piece, at, qRot(q, ref.ln), ref.power, clamp(Math.round((ref.delay + step * (n + 1)) * 100) / 100, 0, 10))) n++; else break;
+    }
+    return n;
   }
 
   chargeCost(): number { return this.sim.charges.reduce((s, c) => s + c.power * this.blast.costPerPower, 0); }

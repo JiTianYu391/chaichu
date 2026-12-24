@@ -47,6 +47,7 @@ const P: Record<string, string> = {
   left: '<path d="M16 3L7 12l9 9z"/>', right: '<path d="M8 3l9 9-9 9z"/>', up: '<path d="M3 16l9-9 9 9z"/>', down: '<path d="M3 8l9 9 9-9z"/>',
   run: '<circle cx="15" cy="4" r="2.3"/><path d="M8 8l5-1.5 2 4 4 .5v2l-5-.3-1.2-2L11 14l3.5 2.5V22h-2v-4.3L8.5 15l-2 5H4.2L8 9.8 5.5 11v3h-2V9.5z"/>',
   folder: '<path d="M2 4h8l2 3h10v13H2z"/>',
+  plus: '<path d="M9.8 3h4.4v6.8H21v4.4h-6.8V21H9.8v-6.8H3V9.8h6.8z"/>',
   box: '<path d="M12 2l9 4.5v11L12 22l-9-4.5v-11zm0 2.6L6.6 7.3 12 10l5.4-2.7zM5 9v7.2l6 3V12z"/>',
   exit: '<path d="M3 3h11v5h-2.5V5.5h-6v13h6V16H14v5H3zM16 7l6 5-6 5v-3.7H8.5v-2.6H16z"/>',
 };

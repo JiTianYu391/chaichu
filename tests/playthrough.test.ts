@@ -1,25 +1,14 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { settle } from '../src/economy/settle';
-import { type ToolId, nextPrice } from '../src/economy/tools';
+import { nextPrice } from '../src/economy/tools';
 import { LEVELS } from '../src/levels';
 import { applySettlement, buyTool } from '../src/save/apply';
 import { type SaveData, newSave } from '../src/save/schema';
 import { Bot, tools } from './bots';
 import { initPhysics } from './helpers';
+import { PLAY, SHOP } from './plays';
 
 beforeAll(initPhysics);
-
-/** 每关一种打法，只调用与真人相同的操作 */
-const PLAY: Record<string, (b: Bot) => void> = {
-  house: (b) => { for (let k = 0; k < 40 && b.s.sim.metrics.demolished < 0.75; k++) { const w = b.base('wall')[0] ?? b.base('infill')[0]; if (!w) break; b.hammerDown(w); b.settle(6); } },
-  garage: (b) => { for (const m of b.live(b.s.level.build().key)) { b.drill(m); b.settle(12); } for (const m of b.base('column')) { if (b.s.sim.metrics.demolished > 0.82) break; b.drill(m); b.settle(8); } },
-  office: (b) => { const cs = [...b.base('column').filter((c) => c.def.pos.x < -7), ...b.base('column').filter((c) => c.def.pos.z > 4)]; for (const m of cs) { if (b.s.sim.metrics.demolished > 0.82) break; if (m.state === 'attached') b.ballAt(m, m.def.pos.x < -7 ? { x: -1, y: 0, z: 0 } : { x: 0, y: 0, z: 1 }); } b.s.sim.removeBall(); b.settle(); },
-  watertower: (b) => { for (const m of b.live(b.s.level.build().key)) b.drill(m, 1.5); b.settle(); },
-  chimney: (b) => { for (const m of b.live(b.s.level.build().key)) b.charge(m, 2, 0, 1); b.s.detonate(); b.settle(); },
-  highrise: (b) => { for (const m of b.base('column')) b.charge(m, 3, Math.abs(m.def.pos.x) < 3 ? 0 : 0.35); for (const m of b.base('wall')) b.charge(m, 3, 0); b.s.detonate(); b.settle(30); },
-};
-/** 每关开工前要买到的装备（只能用前面赚到的钱） */
-const SHOP: Record<string, [ToolId, number][]> = { garage: [['breaker', 1]], office: [['ball', 2]], watertower: [], chimney: [['blast', 2]], highrise: [['blast', 3]] };
 
 describe('从 ¥0 到通关', () => {
   let save: SaveData = newSave(0);

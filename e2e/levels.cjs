@@ -27,7 +27,7 @@ async function blast(d, plan) {
       }
     }
   }
-  await d.click('.panel .btn:has-text("预览")'); await sleep(300);
+  if ((await d.state()).charges) { await d.click('.panel .btn:has-text("预览")'); await sleep(300); }
   return n;
 }
 const detonate = (d) => d.click('#detonate');

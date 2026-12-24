@@ -1,7 +1,7 @@
 import { type Settlement } from '../economy/settle';
 import { MAX_LEVEL, TOOLS, TOOL_IDS, type ToolId, nextPrice } from '../economy/tools';
-import { ALL_ITEMS, CLUES, LEVELS, type LevelDef } from '../levels';
-import { clueCount, unreadCount, visibleMails } from '../levels/story';
+import { ALL_ITEMS, CHAPTERS, CLUES, LEVELS, type LevelDef, PAGES, chapterOf } from '../levels';
+import { clueCount, pageCount, unreadCount, visibleMails } from '../levels/story';
 import type { Quality, SaveData, Settings } from '../save/schema';
 import { button, h, icon, money, stars } from './dom';
 
@@ -73,7 +73,7 @@ export function mainMenu(u: UiHost, note: string | null): HTMLElement {
     h('nav', null,
       button(fresh ? '开始营业' : '回公司', () => u.terminal(fresh ? 'mail' : 'jobs'), { cls: 'big primary', icon: 'play', id: 'start' }),
       button('沙盒拆除', () => { u.click(); document.querySelector('.sandpick')?.toggleAttribute('hidden'); }, { cls: 'big', icon: 'box', id: 'sandbox' }),
-      h('div', { class: 'sandpick', hidden: true }, h('p', null, '全部工具满级，不计费，也没有奖励。挑一栋：'), h('div', null, LEVELS.map((l) => button(l.tag, () => u.play(l.id, true), { cls: 'small', id: `sand-${l.id}` })))),
+      h('div', { class: 'sandpick', hidden: true }, h('p', null, '全部工具满级，不计费，也没有奖励。挑一栋：'), CHAPTERS.map((c) => h('div', null, h('b', null, c.name), c.levels.map((l) => button(l.tag, () => u.play(l.id, true), { cls: 'small', id: `sand-${l.id}` }))))),
       button('设置', () => openSettings(u), { cls: 'big', icon: 'gear', id: 'settings' })),
     h('footer', null, fresh ? h('span', null, '账上零元，一把大锤，从一间老砖房开始。') : [h('span', null, icon('coin'), money(s.money)), h('span', null, icon('star'), `${totalStars(s)}/${LEVELS.length * 3}`), unread ? h('span', null, icon('mail'), `${unread} 封未读`) : null]));
 }
@@ -100,10 +100,17 @@ function jobs(u: UiHost, el: HTMLElement, pick?: string): void {
   let last = 0;
   LEVELS.forEach((_, i) => { if (unlocked(s, i)) last = i; });
   const cur = LEVELS.find((l) => l.id === pick) ?? LEVELS[last];
-  const list = h('ul', { class: 'joblist' }, LEVELS.map((l, i) => {
-    const open = unlocked(s, i), r = s.levels[l.id];
-    return h('li', null, h('button', { type: 'button', id: `job-${l.id}`, class: `${l === cur ? 'on' : ''} ${open ? '' : 'locked'}`, onclick: () => { u.click(); el.replaceChildren(); jobs(u, el, l.id); el.scrollTop = 0; el.closest('.terminal')?.classList.add('detail'); } },
-      h('span', { class: 'no' }, i + 1), h('span', { class: 'nm' }, h('b', null, l.name), h('small', null, open ? `${l.tag} · ${money(l.fee)}` : '完成上一份合同后开放')), open ? stars(r?.stars ?? 0) : icon('lock', 'lk')));
+  const at = chapterOf(cur.id);
+  // 只展开当前章；还没到的章只露个名字
+  const list = h('div', { class: 'joblist' }, CHAPTERS.map((c, k) => {
+    const first = LEVELS.indexOf(c.levels[0]), open = unlocked(s, first), n = c.levels.reduce((q, l) => q + (s.levels[l.id]?.stars ?? 0), 0);
+    return h('details', { open: k === at, class: open ? '' : 'locked', id: `ch-${k}` },
+      h('summary', null, h('i', null, `第${'一二三四五'[k]}章`), h('b', null, c.name), h('small', null, open ? c.blurb : `完成${CHAPTERS[k - 1].name}章后开放`), open ? h('span', { class: 'cs' }, icon('star'), `${n}/${c.levels.length * 3}`) : icon('lock', 'lk')),
+      h('ul', null, c.levels.map((l, j) => {
+        const ok = unlocked(s, first + j), r = s.levels[l.id];
+        return h('li', null, h('button', { type: 'button', id: `job-${l.id}`, class: `${l === cur ? 'on' : ''} ${ok ? '' : 'locked'}`, onclick: () => { u.click(); el.replaceChildren(); jobs(u, el, l.id); el.scrollTop = 0; el.closest('.terminal')?.classList.add('detail'); } },
+          h('span', { class: 'no' }, first + j + 1), h('span', { class: 'nm' }, h('b', null, l.name), h('small', null, ok ? `${l.tag} · ${money(l.fee)}` : '完成上一份合同后开放')), ok ? stars(r?.stars ?? 0) : icon('lock', 'lk')));
+      })));
   }));
   const idx = LEVELS.indexOf(cur), open = unlocked(s, idx), rec = s.levels[cur.id];
   const detail = h('article', { class: 'sheet' },
@@ -153,8 +160,10 @@ function files(u: UiHost, el: HTMLElement): void {
   const n = clueCount(s);
   el.append(h('div', { class: 'files' },
     h('section', null, h('h2', null, '东厂案线索'), h('p', { class: 'from' }, `已集齐 ${n}/${CLUES.length}。线索藏在拆除现场，没找到可以重做合同回去找。`),
-      h('ul', { class: 'clues' }, LEVELS.map((l, i) => { const c = l.items.find((x) => x.clue)!; const got = s.found.includes(c.id); return h('li', { class: got ? 'got' : '' }, icon(got ? 'check' : 'lock'), h('b', null, got ? c.name : '未找到'), h('small', null, unlocked(s, i) ? `${l.name}${got ? '' : ` · ${c.hint}`}` : '合同未开放')); }))),
-    h('section', null, h('h2', null, '寻获的财物'), h('ul', { class: 'clues' }, ALL_ITEMS.filter((x) => !x.clue).map((x) => { const got = s.found.includes(x.id); const li = LEVELS.findIndex((l) => l.id === x.level); return h('li', { class: got ? 'got' : '' }, icon(got ? 'check' : 'box'), h('b', null, got ? x.name : '？'), h('small', null, unlocked(s, li) ? `${LEVELS[li].name} · ${x.hint}` : '合同未开放'), h('em', null, money(x.value))); }))),
+      h('ul', { class: 'clues' }, CHAPTERS[0].levels.map((l, i) => { const c = l.items.find((x) => x.clue)!; const got = s.found.includes(c.id); return h('li', { class: got ? 'got' : '' }, icon(got ? 'check' : 'lock'), h('b', null, got ? c.name : '未找到'), h('small', null, unlocked(s, i) ? `${l.name}${got ? '' : ` · ${c.hint}`}` : '合同未开放')); }))),
+    unlocked(s, CHAPTERS[0].levels.length) ? h('section', null, h('h2', null, '舅舅的笔记'), h('p', { class: 'from' }, `已捡到 ${pageCount(s)}/${PAGES.length} 页。`),
+      h('ul', { class: 'pages' }, LEVELS.slice(CHAPTERS[0].levels.length).map((l, i) => { const c = l.items.find((x) => x.clue)!, got = s.found.includes(c.id), ok = unlocked(s, CHAPTERS[0].levels.length + i); return h('li', { class: got ? 'got' : '' }, h('b', null, `第 ${i + 1} 页`), h('small', null, ok ? l.name : '合同未开放'), h('p', null, got ? c.text ?? '' : ok ? `还没找到：${c.hint}` : '……')); }))) : null,
+    h('section', null, h('h2', null, '寻获的财物'), h('ul', { class: 'clues' }, ALL_ITEMS.filter((x) => !x.clue && unlocked(s, LEVELS.indexOf(CHAPTERS[chapterOf(x.level)].levels[0]))).map((x) => { const got = s.found.includes(x.id); const li = LEVELS.findIndex((l) => l.id === x.level); return h('li', { class: got ? 'got' : '' }, icon(got ? 'check' : 'box'), h('b', null, got ? x.name : '？'), h('small', null, unlocked(s, li) ? `${LEVELS[li].name} · ${x.hint}` : '合同未开放'), h('em', null, money(x.value))); }))),
     s.lastSettlement ? h('section', null, h('h2', null, '上一单'), h('p', { class: 'from' }, LEVELS.find((l) => l.id === s.lastSettlement!.levelId)?.name ?? ''), bill(s.lastSettlement)) : null));
 }
 

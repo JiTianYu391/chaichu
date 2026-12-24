@@ -7,9 +7,9 @@ export function structureSuite(name: string): void {
   beforeAll(initPhysics);
   describe(name, () => {
   it('无人操作静置 60 秒：不掉构件、不超载、不产生活动刚体', () => {
-    const { sim } = makeSim(name);
+    const { sim, built } = makeSim(name);
     run(sim, 60);
-    expect(sim.members.every((m) => m.state === 'attached' && m.integrity === 1)).toBe(true);
+    expect(sim.members.every((m) => m.state === 'attached' && m.integrity === 1 - (built.wear?.[m.id] ?? 0))).toBe(true);
     expect(sim.joints.every((j) => j.alive)).toBe(true);
     expect(sim.metrics.demolished).toBe(0);
     expect(sim.metrics.awake).toBe(0);

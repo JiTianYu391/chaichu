@@ -1,4 +1,5 @@
 import { type V3, v3 } from '../core/math';
+import type { Mound } from '../levels';
 import type { Simulation } from '../sim/simulation';
 
 /**
@@ -6,8 +7,8 @@ import type { Simulation } from '../sim/simulation';
  * 用 A* 找一条绕得开的路，再把能直线走到的点合并掉。
  * 四面都被堵死时仍会给出穿过最薄处的路线，不会没有指引。
  */
-export function truckPath(sim: Simulation, from: V3, to: V3): V3[] {
-  const pad = 14;
+export function truckPath(sim: Simulation, from: V3, to: V3, mounds: readonly Mound[] = []): V3[] {
+  const pad = 38;
   const x0 = Math.floor(Math.min(from.x, to.x) - pad), z0 = Math.floor(Math.min(from.z, to.z) - pad);
   const W = Math.ceil(Math.max(from.x, to.x) + pad) - x0 + 1, H = Math.ceil(Math.max(from.z, to.z) + pad) - z0 + 1;
   const cost = new Uint8Array(W * H).fill(1);
@@ -25,6 +26,7 @@ export function truckPath(sim: Simulation, from: V3, to: V3): V3[] {
     const j0 = Math.max(0, Math.round(p.z - ez - z0)), j1 = Math.min(H - 1, Math.round(p.z + ez - z0));
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (Math.abs(i + x0 - p.x) <= ex && Math.abs(j + z0 - p.z) <= ez) cost[j * W + i] = 40;
   }
+  for (const m of mounds) for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) if (Math.hypot((i + x0 - m.x) / (m.rx + 0.6), (j + z0 - m.z) / (m.rz + 0.6)) < 1) cost[j * W + i] = 60;
   const cell = (p: V3): number => Math.round(p.z - z0) * W + Math.round(p.x - x0);
   const S = cell(from), T = cell(to), tx = T % W, tz = (T - tx) / W;
   const g = new Float32Array(W * H).fill(Infinity), prev = new Int32Array(W * H).fill(-1), done = new Uint8Array(W * H);

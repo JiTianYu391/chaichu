@@ -52,7 +52,9 @@ kbd { font: 600 11px/1 ui-monospace, Menlo, Consolas, monospace; padding: 3px 5p
 .menu footer .ic { color: var(--yel); }
 .sandpick { background: rgba(35, 38, 42, .94); border-radius: var(--r); padding: 12px; }
 .sandpick p { font-size: 13px; color: var(--mutel); margin-bottom: 8px; }
+.sandpick { max-height: min(52vh, 460px); overflow: auto; overscroll-behavior: contain; }
 .sandpick > div { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.sandpick b { grid-column: 1 / -1; font-size: 13px; margin-top: 8px; }
 .sandpick .btn { padding: 6px 4px; background: var(--ink3); }
 .note { font-size: 14px; color: var(--mute); }
 .note:empty { display: none; }
@@ -78,6 +80,16 @@ kbd { font: 600 11px/1 ui-monospace, Menlo, Consolas, monospace; padding: 3px 5p
 .joblist button { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 11px 12px; border-radius: var(--r); min-height: 60px; }
 .joblist button:hover, .mails button:hover { background: rgba(255, 255, 255, .5); }
 .joblist button.on, .mails button.on { background: #fff !important; box-shadow: inset 5px 0 0 var(--yel); }
+.joblist ul { display: grid; gap: 6px; padding: 6px 0 4px; }
+.joblist summary { display: grid; grid-template-columns: auto auto 1fr auto; align-items: baseline; gap: 0 9px; padding: 11px 12px; min-height: 48px; cursor: pointer; border-radius: var(--r); list-style: none; background: rgba(34, 38, 42, .07); }
+.joblist summary::-webkit-details-marker { display: none; }
+.joblist summary i { font-style: normal; font-size: 13px; color: var(--mute); }
+.joblist summary b { font-size: 18px; }
+.joblist summary small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.joblist summary .cs { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; font-size: 14px; }
+.joblist summary .ic { align-self: center; }
+.joblist details[open] > summary { background: var(--ink); color: #fff; }
+.joblist details[open] > summary i, .joblist details[open] > summary small { color: rgba(255, 255, 255, .72); }
 .joblist .locked { color: var(--mute); }
 .joblist .no { font: 800 22px/1 inherit; font-size: 22px; width: 22px; color: var(--mute); font-variant-numeric: tabular-nums; }
 .joblist .nm { flex: 1; min-width: 0; }
@@ -144,6 +156,12 @@ kbd { font: 600 11px/1 ui-monospace, Menlo, Consolas, monospace; padding: 3px 5p
 .clues li em { font-style: normal; grid-row: 1 / span 2; grid-column: 3; font-weight: 700; }
 .clues .got { background: #fff; color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
 .clues .got .ic { color: var(--green); }
+
+.pages { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; margin-top: 12px; }
+.pages li { background: var(--paper2); color: var(--mute); border-radius: 3px; padding: 14px 16px; display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; align-content: start; align-items: baseline; }
+.pages li p { grid-column: 1 / -1; line-height: 1.75; margin: 0; }
+.pages .got { color: var(--ink); background: repeating-linear-gradient(#fffdf5 0 27px, #e4ddca 27px 28px); }
+.pages small { color: var(--mute); }
 
 /* 结算 */
 .settle { display: grid; place-items: center; padding: calc(16px + var(--safe-t)) 16px calc(16px + var(--safe-b)); }

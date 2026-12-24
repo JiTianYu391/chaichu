@@ -78,7 +78,8 @@ export function settle(L: LevelDef, r: RunResult, played: boolean, found: readon
   const min = L.goals.find((g) => g.type === 'demolish');
   const over = min && min.type === 'demolish' ? Math.max(0, r.demolished - min.min) : 0;
   if (success) add('超额拆除', (over * 100) * (L.fee * 0.008), `超出 ${pct(over)}`);
-  add('钢材回收', (r.steelKg / 1000) * STEEL_PRICE, `${(r.steelKg / 1000).toFixed(1)} t × ¥${STEEL_PRICE}`);
+  const share = L.scrap ?? 1;
+  add('钢材回收', (r.steelKg / 1000) * STEEL_PRICE * share, `${(r.steelKg / 1000).toFixed(1)} t × ¥${STEEL_PRICE}${share < 1 ? `，按合同分得 ${Math.round(share * 100)}%` : ''}`);
   for (const g of L.extras) {
     const k = goals.find((x) => !x.main && x.text === g.text)!;
     if (k.ok && g.reward) add(`额外目标：${g.text}`, g.reward * (played ? REPEAT_RATE : 1));

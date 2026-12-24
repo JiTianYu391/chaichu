@@ -21,18 +21,28 @@ const SET: Record<Theme, SiteKind[]> = {
 };
 const PAINT = [0x2f6d9c, 0xa3472c, 0x4c7a56, 0xb98a35, 0x7d8388];
 
+/** 场地尺寸：R 建筑空场半径，HX 围挡半宽，back 后围挡 z，road 门前道路中线 z */
+export interface Layout { R: number; HX: number; back: number; road: number }
+export function layoutOf(level: Pick<LevelDef, 'radius'>): Layout {
+  const R = level.radius ?? 14;
+  return { R, HX: R + 9.5, back: -R - 5.5, road: Math.max(27, R + 9) };
+}
+
 /** 沿场地左、右、后三边排开；种子固定，画面与碰撞用同一份布局 */
 export function siteProps(level: LevelDef): SiteProp[] {
   const r = new Rng([...level.id].reduce((a, c) => (a * 33 + c.charCodeAt(0)) >>> 0, 5));
-  const R = level.radius ?? 14, HX = R + 9.5, out: SiteProp[] = [];
+  const { R, HX, road } = layoutOf(level), out: SiteProp[] = [];
   const free = (x: number, z: number, pad: number): boolean => {
     if (Math.hypot(x - level.truck.pos.x, z - level.truck.pos.z) < 6 + pad || Math.hypot(x - level.spawn.pos.x, z - level.spawn.pos.z) < 3.5 + pad) return false;
     if (level.zone && Math.abs(x - level.zone.cx) < level.zone.hx + 1 + pad && Math.abs(z - level.zone.cz) < level.zone.hz + 1 + pad) return false;
+    if (level.mounds?.some((m) => ((x - m.x) / (m.rx + pad + 1)) ** 2 + ((z - m.z) / (m.rz + pad + 1)) ** 2 < 1)) return false;
+    const w = level.water;
+    if (w && Math.abs(x - w.cx) < w.hx + 1.5 + pad && Math.abs(z - w.cz) < w.hz + 1.5 + pad) return false;
     return !out.some((o) => Math.hypot(o.x - x, o.z - z) < Math.max(o.hx, o.hz) + pad + 0.6);
   };
   // 三条边上的候选位
   const line: { x: number; z: number; ry: number }[] = [];
-  for (let z = 16; z > -R - 3; z -= 1.5) line.push({ x: -HX + 2.4, z, ry: Math.PI / 2 }, { x: HX - 2.4, z, ry: -Math.PI / 2 });
+  for (let z = road - 11; z > -R - 3; z -= 1.5) line.push({ x: -HX + 2.4, z, ry: Math.PI / 2 }, { x: HX - 2.4, z, ry: -Math.PI / 2 });
   for (let x = -HX + 5; x < HX - 4; x += 1.5) line.push({ x, z: -R - 3.6, ry: 0 });
   let at = Math.floor(r.range(0, 6));
   for (const kind of SET[level.theme]) {

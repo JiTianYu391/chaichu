@@ -70,6 +70,21 @@ export function block(bp: Blueprint, o: { x: number; z: number; w: number; d: nu
   bp.group = g;
 }
 
+/** 把目前为止的整座结构等比放大 s 倍；栏杆、爬梯只拉长不变粗。邻楼要在放大之后再加 */
+export function grow(bp: Blueprint, s: number): void {
+  for (const m of bp.members) {
+    m.pos = mul(m.pos, s); m.half = mul(m.half, s);
+    if (m.arc) m.arc = { r: m.arc.r * s, slope: m.arc.slope, u: m.arc.u * s };
+    if (m.trimTop) m.trimTop *= s;
+    if (m.trimPlan) m.trimPlan *= s;
+  }
+  for (const j of bp.joints) { j.p = mul(j.p, s); j.w *= s; j.h *= s; j.L *= s; }
+  for (const d of bp.decor) {
+    d.x *= s; d.y *= s; d.z *= s;
+    if (d.kind === 'rail') { if (d.sx) d.sx *= s; } else if (d.kind === 'ladder') { if (d.sy) d.sy *= s; } else if (d.kind !== 'door') { if (d.sx) d.sx *= s; if (d.sy) d.sy *= s; if (d.sz) d.sz *= s; }
+  }
+}
+
 /** 两个任意姿态构件之间的节点板连接 */
 export function gusset(bp: Blueprint, a: number, b: number, p: V3, size: number, cls?: string): void {
   const A = bp.members[a].pos, B = bp.members[b].pos;
@@ -118,6 +133,23 @@ export function shell(bp: Blueprint, s: ShellSpec): number[][] {
     }
   }
   return ids;
+}
+
+/** 四片墙围成的方井：提升塔、通风楼。返回 ids[层][东 南 西 北] */
+export function well(bp: Blueprint, cx: number, cz: number, hw: number, lv: number, n: number, t: number, name: string, tint: (k: number, i: number) => number, skin?: (k: number, i: number) => string | undefined): number[][] {
+  const out: number[][] = [], g = bp.group, f = hw - t / 2;
+  for (let k = 0; k < n; k++) {
+    out.push([]);
+    const y = (k + 0.5) * lv;
+    for (let i = 0; i < 4; i++) {
+      const nx = [1, 0, -1, 0][i], nz = [0, 1, 0, -1][i], w = nz ? hw * 2 : hw * 2 - t * 2, x = cx + nx * f, z = cz + nz * f;
+      const id = bp.box('wall', 'concrete', x, y, z, nz ? w : t, lv, nz ? t : w, { tint: tint(k, i), skin: skin?.(k, i) });
+      bp.connect(k ? out[k - 1][i] : id, k ? id : -1, v3(x, k * lv, z), v3(0, k ? 1 : -1, 0), nz ? w : t, nz ? t : w, { t1: v3(1, 0, 0), cls: `${g}:${name}${k ? '' : 'foot'}` });
+      out[k].push(id);
+    }
+    for (const [i, j, sx, sz] of [[0, 1, 1, 1], [2, 1, -1, 1], [2, 3, -1, -1], [0, 3, 1, -1]]) bp.connect(out[k][i], out[k][j], v3(cx + sx * f, y, cz + sz * (hw - t)), v3(0, 0, sz), t, lv, { t1: v3(1, 0, 0), cls: `${g}:${name}edge` });
+  }
+  return out;
 }
 
 export const mid = (a: V3, b: V3): V3 => mul(add(a, b), 0.5);

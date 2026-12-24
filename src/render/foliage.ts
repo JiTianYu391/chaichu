@@ -3,6 +3,15 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { Rng } from '../core/math';
 import { matQuality, propMat } from './mats';
 
+/** 缩小的贴图会把叶片的透明度平均掉，远处的树就只剩树干：按缩小级数补回来 */
+const LEAF_ALPHA = `#include <map_fragment>
+#ifdef USE_MAP
+  { vec2 px = vMapUv * 256.0; float ml = max(0.0, 0.5 * log2(max(dot(dFdx(px), dFdx(px)), dot(dFdy(px), dFdy(px))))); diffuseColor.a *= 1.0 + ml * 0.38; }
+#endif`;
+const keepLeaves = (s: { fragmentShader: string }): void => {
+  s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', LEAF_ALPHA).replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);');
+};
+
 /** 一簇树叶 / 一丛草的贴图，画布生成 */
 function leafTexture(kind: 'leaf' | 'needle' | 'grass'): THREE.CanvasTexture {
   const c = document.createElement('canvas');
@@ -79,7 +88,7 @@ export function plantTrees(spots: Spot[], color: number, tall: boolean, rng: Rng
   const map = leafTexture(tall ? 'needle' : 'leaf');
   const leaf = low ? new THREE.MeshLambertMaterial({ map, alphaTest: 0.45, side: THREE.DoubleSide }) : new THREE.MeshStandardMaterial({ map, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.85, envMapIntensity: 0.8 });
   // 双面叶片不翻法线，避免背面发黑
-  leaf.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);'); };
+  leaf.onBeforeCompile = keepLeaves;
   leaf.customProgramCacheKey = () => 'leaf';
   const bark = propMat(0x5d4a38, { tex: 'wood', rough: 0.95 });
   const V = low ? 2 : 3;
@@ -107,7 +116,7 @@ export function plantGrass(spots: Spot[], color: number, rng: Rng): THREE.Instan
   for (let i = 0; i < n.count; i++) n.setXYZ(i, 0, 1, 0);
   const map = leafTexture('grass');
   const mat = matQuality() === 'low' ? new THREE.MeshLambertMaterial({ map, alphaTest: 0.4, side: THREE.DoubleSide }) : new THREE.MeshStandardMaterial({ map, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.95 });
-  mat.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);'); };
+  mat.onBeforeCompile = keepLeaves;
   mat.customProgramCacheKey = () => 'leaf';
   const im = new THREE.InstancedMesh(geo, mat, Math.max(1, spots.length));
   im.count = spots.length;
@@ -121,7 +130,7 @@ export function plantGrass(spots: Spot[], color: number, rng: Rng): THREE.Instan
 }
 
 /** 远处的林带：几圈带树影轮廓的立面，遮住空荡荡的地平线 */
-export function treeLine(color: number, tall: boolean, rng: Rng): THREE.Mesh {
+export function treeLine(color: number, tall: boolean, rng: Rng, R = 14): THREE.Mesh {
   const c = document.createElement('canvas');
   c.width = 2048; c.height = 128;
   const g = c.getContext('2d')!;
@@ -144,9 +153,17 @@ export function treeLine(color: number, tall: boolean, rng: Rng): THREE.Mesh {
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = THREE.RepeatWrapping;
   t.anisotropy = 4;
-  const parts = [[150, 11, 3, 0], [215, 14, 4, 0.37], [330, 18, 5, 0.71]].map(([r, h, rep, off]) => {
-    const q = new THREE.CylinderGeometry(r, r, h, 72, 1, true).translate(0, h / 2 - 0.4, 0), uv = q.getAttribute('uv'), n = q.getAttribute('normal');
-    for (let i = 0; i < uv.count; i++) { uv.setX(i, uv.getX(i) * rep + off); n.setXYZ(i, n.getX(i) * -0.35, 0.94, n.getZ(i) * -0.35); }
+  // 一段段林带，不围成整圆：半径随方位起伏，隔几段留个豁口
+  const base = Math.max(150, R + 104), parts = [[base, 11, 3, 0], [base + 65, 14, 4, 0.37], [base + 180, 18, 5, 0.71]].map(([r, h, rep, off], k) => {
+    const N = 96, q = new THREE.CylinderGeometry(r, r, h, N, 1, true).translate(0, h / 2 - 0.4, 0), uv = q.getAttribute('uv'), n = q.getAttribute('normal'), p = q.getAttribute('position'), idx = q.getIndex()!, keep: number[] = [];
+    const wave = (a: number): number => 1 + 0.13 * Math.sin(a * 2 + k * 2.1 + 0.6) + 0.07 * Math.sin(a * 5 + k * 1.3) + 0.03 * Math.sin(a * 11 + k);
+    for (let i = 0; i < uv.count; i++) {
+      const f = wave(Math.atan2(p.getZ(i), p.getX(i)));
+      p.setXYZ(i, p.getX(i) * f, p.getY(i), p.getZ(i) * f);
+      uv.setX(i, uv.getX(i) * rep + off); n.setXYZ(i, n.getX(i) * -0.35, 0.94, n.getZ(i) * -0.35);
+    }
+    for (let i = 0; i < N; i++) { const a = (i / N) * Math.PI * 2; if (Math.sin(a * 3 + k * 1.9 + 1) + 0.8 * Math.sin(a * 7 + k * 4.2) > -0.35) for (let j = 0; j < 6; j++) keep.push(idx.getX(i * 6 + j)); }
+    q.setIndex(keep);
     return q;
   });
   const geo = mergeGeometries(parts)!;

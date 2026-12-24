@@ -27,7 +27,13 @@ class Driver {
   shot(path) { return this.p.screenshot({ path }); }
   async close() { await this.browser.close(); }
 
-  async startLevel(id) { await this.click('#tab-jobs'); await this.click(`#job-${id}`); await this.click('#go'); await this.p.waitForSelector('.hud'); await sleep(250); }
+  async startLevel(id) {
+    await this.click('#tab-jobs');
+    // 合同按章节折叠：先展开所在章节
+    const ch = await this.ev((i) => { const d = document.querySelector(`#job-${i}`)?.closest('details'); return d && !d.open ? d.id : null; }, id);
+    if (ch) { await this.click(`#${ch} > summary`); await sleep(150); }
+    await this.click(`#job-${id}`); await this.click('#go'); await this.p.waitForSelector('.hud'); await sleep(250);
+  }
   state() {
     return this.ev(() => {
       const g = window.__game.app.play_; if (!g) return null;

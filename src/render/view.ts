@@ -31,6 +31,8 @@ const _q = { x: 0, y: 0, z: 0, w: 1 };
 /** 一次作业的画面：把 Session 的状态画出来，并负责录像回放 */
 export class View {
   readonly scene = new THREE.Scene();
+  private fog0 = 0.002;
+  private readonly lookAtP = new THREE.Vector3();
   readonly cam = new THREE.PerspectiveCamera(70, 1, 0.1, 1800);
   readonly pieces: PieceRenderer;
   readonly fx: Effects;
@@ -97,7 +99,8 @@ export class View {
     this.sun.position.set(sky.sun.x * h, y, sky.sun.z * h).multiplyScalar(90);
     this.scene.add(this.sun, this.sun.target);
     if (quality === 'low') this.scene.add(new THREE.HemisphereLight(sky.ambient, sky.ambient.clone().multiplyScalar(0.45), Math.PI));
-    this.scene.fog = new THREE.FogExp2(aces(sky.fog, sky.p.exposure).getHex(), 0.0016 + 0.0012 * sky.p.haze);
+    this.fog0 = 0.0016 + 0.0012 * sky.p.haze;
+    this.scene.fog = new THREE.FogExp2(aces(sky.fog, sky.p.exposure).getHex(), this.fog0);
     this.setupShadow();
     this.fx = new Effects(quality, sky.ambient.clone().add(sky.sunColor.clone().multiplyScalar(0.2)), sky.p.exposure);
     this.scene.add(this.fx.group);
@@ -182,8 +185,8 @@ export class View {
     this.pieces.decor = this.decor = new DecorRenderer([...autoDecor(s.sim, seed, { homes: s.level.homes }), ...placedDecor(s.sim, s.decor)]);
     this.scene.add(this.decor.group);
     this.addNew();
-    this.drone.dist = clamp(14 + s.sim.height0 * 1.5, 24, 62);
-    this.drone.t.y = Math.min(s.sim.height0 * 0.42, 13);
+    this.drone.dist = clamp(Math.max(14 + s.sim.height0 * 1.5, 2.1 * (s.level.radius ?? 0)), 24, 230);
+    this.drone.t.y = Math.min(s.sim.height0 * 0.42, 62);
     this.pieces.refreshData();
     this.resize();
   }
@@ -194,9 +197,10 @@ export class View {
     l.castShadow = true;
     l.shadow.mapSize.set(size, size);
     const c = l.shadow.camera;
-    const r = this.s.sim.height0 > 20 ? 38 : 27;
-    c.left = -r; c.right = r; c.top = r; c.bottom = -r; c.near = 1; c.far = 150;
-    if (this.s.level.zone) { l.target.position.set(this.s.level.zone.cx * 0.5, 0, 0); l.position.x += this.s.level.zone.cx * 0.5; }
+    const H = this.s.sim.height0, r = Math.max(H > 20 ? 38 : 27, (this.s.level.radius ?? 0) * 1.55, H * 0.72, this.s.level.zone ? (this.s.level.zone.cx + this.s.level.zone.hx) * 0.75 : 0);
+    c.left = -r; c.right = r; c.top = r; c.bottom = -r; c.near = 1; c.far = 150 + H * 1.6;
+    if (H > 34) { l.position.multiplyScalar(1 + H / 120); l.target.position.y = H * 0.3; l.position.y += H * 0.3; }
+    if (this.s.level.zone) { l.target.position.x = this.s.level.zone.cx * 0.5; l.position.x += this.s.level.zone.cx * 0.5; }
     l.shadow.bias = -0.0004;
     l.shadow.normalBias = 0.06;
     this.renderer.shadowMap.enabled = true;
@@ -537,6 +541,9 @@ export class View {
       this.cam.lookAt(d.t);
       this.reveal(this.cam.position, d.t);
     }
+    // 镜头拉得越远，雾越薄，否则整座楼都泡在雾里
+    const fog = this.scene.fog as THREE.FogExp2, away = this.camPos.distanceTo(this.lookAtP.set(0, Math.min(this.camPos.y, this.s.sim.height0 * 0.5), 0));
+    fog.density = this.fog0 * Math.min(1, 90 / Math.max(1, away));
     const q = this.shake.update(dt), damp = this.replay ? 0.5 : 1;
     this.cam.rotateX(q.pitch * damp);
     this.cam.rotateY(q.yaw * damp);

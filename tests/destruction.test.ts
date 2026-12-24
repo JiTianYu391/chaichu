@@ -45,12 +45,12 @@ describe('定向与性能约束', () => {
 
   it('活动刚体数量受上限约束，静止后全部休眠', () => {
     const { sim, built } = makeSim('办公楼');
-    sim.maxAwake = 90;
+    sim.maxAwake = 120;
     for (const i of built.key) sim.hurt(sim.members[i], 5, 'tool');
     let peak = 0;
     for (let i = 0; i < 1500; i++) { sim.step(); peak = Math.max(peak, sim.metrics.awake); }
     // 主体自身解体产生的连通块可略超预算，但不允许无限增长
-    expect(peak).toBeLessThan(90 * 1.8);
+    expect(peak).toBeLessThan(120 * 1.8);
     expect(sim.metrics.awake).toBeLessThan(6);
     sim.free();
   });

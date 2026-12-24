@@ -11,7 +11,7 @@ import { latticeGeometry } from './models';
 
 const MAT_INDEX: Record<MatId, number> = { brick: 0, concrete: 1, steel: 2, wood: 3, glass: 4, tile: 5, panel: 6 };
 /** 贴图之外的表面样式；9 = 断口 */
-const SKIN_INDEX: Record<string, number> = { window: 1, curtain: 2, sheet: 4, burnt: 5, net: 6 };
+const SKIN_INDEX: Record<string, number> = { window: 1, curtain: 2, sheet: 4, burnt: 5, net: 6, plate: 7, blade: 8, paint: 10 };
 
 /**
  * 所有构件与碎块共用一套材质：几次绘制画完整栋楼。
@@ -96,7 +96,12 @@ void glass(vec2 q, vec2 half_, vec3 V, float r, vec3 tint, float refl){
   if (cw > 0.0 && half_.x - abs(q.x) < cw * 0.5) c = mix(vec3(0.55, 0.50, 0.42), vec3(0.32, 0.36, 0.42), step(0.5, fract(r * 23.0))) * (0.55 + 0.25 * sin(q.x * 55.0)) * (0.5 + lit);
 #endif
   float f = refl + (1.0 - refl) * pow(1.0 - clamp(-V.z, 0.0, 1.0), 5.0);
-  gCol = mix(c * 0.8, vec3(0.75, 0.82, 0.86), f); pMetal = f; pRough = 0.06; pEnv = 1.0;
+#if QUAL == 0
+  gCol = tint * (0.07 + 0.13 * r) + vec3(0.42, 0.55, 0.66) * f * (0.45 + 0.5 * clamp(V.y * 0.8 + 0.3, 0.0, 1.0)); // 没有环境反射：每格深浅不一，越往上越亮
+#else
+  gCol = mix(c * 0.8, vec3(0.75, 0.82, 0.86), f);
+#endif
+  pMetal = f; pRough = 0.06; pEnv = 1.0;
   pEmis = c * lit * 0.9 * (1.0 - f);
   pN = vec3((h21(vec2(r, 1.7)) - 0.5) * 0.02, (h21(vec2(r, 9.1)) - 0.5) * 0.02, 1.0);
 }
@@ -131,7 +136,7 @@ const FRAG_BODY = /* glsl */ `
     if (side) { float s = vn(vec2(tx.x * 3.1, tx.y * 0.22 + 4.0)); col *= 1.0 - 0.38 * smoothstep(0.55, 0.9, s) * smoothstep(-ex.y, ex.y, uv.y); }
     col *= 0.80 + 0.36 * big;
   } else if (mat == 2) { // 钢：油漆 + 锈
-    float r = fbm(tx * 1.7 + 5.0) + 0.35 * vn(tx * 9.0) - 0.10 + 0.30 * dmg;
+    float r = fbm(tx * 1.7 + 5.0) + 0.35 * vn(tx * 9.0) - (skin == 10 ? 0.24 : skin == 7 ? 0.16 : 0.10) + 0.30 * dmg;
     float k = smoothstep(0.62, 0.74, r);
     vec3 paint = tint * mix(vec3(1.0), vec3(dot(texD(L_STEEL, tx), vec3(0.333))), 0.5); vec3 np = texN(L_STEEL, tx), nr = texN(L_RUST, tx);
     col = mix(paint, texA(L_RUST, tx) * vec3(0.8, 0.75, 2.2), k);
@@ -144,7 +149,7 @@ const FRAG_BODY = /* glsl */ `
     vec2 p = vec2(1.25, 1.1); vec2 q = (uv + ex) / p; vec2 id = floor(q); vec2 g = (fract(q) - 0.5) * p;
     float fr = max(max(step(p.x * 0.5 - abs(g.x), 0.035), step(p.y * 0.5 - abs(g.y), 0.035)), step(edge, 0.045));
     float r = h21(id + floor(seed * 77.0));
-    if (min(ex.x, ex.y) < 0.1 || fr > 0.5) { col = vec3(0.30, 0.32, 0.34); pMetal = 0.7; pRough = 0.35; vec2 b = p * 0.5 - abs(g); pN = vec3(b.x < 0.035 ? sign(g.x) * 0.5 : 0.0, b.y < 0.035 ? sign(g.y) * 0.5 : 0.0, 1.0); }
+    if (min(ex.x, ex.y) < 0.1 || fr > 0.5) { col = QUAL == 0 ? vec3(0.50, 0.52, 0.53) : vec3(0.30, 0.32, 0.34); pMetal = 0.7; pRough = 0.35; vec2 b = p * 0.5 - abs(g); pN = vec3(b.x < 0.035 ? sign(g.x) * 0.5 : 0.0, b.y < 0.035 ? sign(g.y) * 0.5 : 0.0, 1.0); }
     else { glass(g, vec2(1.2, 1.4), V, r, vec3(0.55, 0.78, 0.80), 0.34); col = gCol; if (dmg > 0.3 && r < dmg * 0.8) { col = vec3(0.015); pMetal = 0.0; pRough = 0.9; } }
   } else if (mat == 5) { // 瓦
     col = mix(tint, uMean[L_TILE], 0.5) * texD(L_TILE, tx); surf(L_TILE, tx, 1.3); col *= 0.75 + 0.45 * big;
@@ -160,6 +165,15 @@ const FRAG_BODY = /* glsl */ `
   if (skin == 4) { // 压型钢板
     float k = smoothstep(0.55, 0.72, fbm(tx * 1.1 + 2.0) + 0.2 * dmg); vec3 n = texN(L_SHEET, tx);
     col = mix(tint * texD(L_SHEET, tx), texA(L_RUST, tx) * vec3(0.8, 0.75, 2.2), k * 0.8); pN = vec3(n.xy * 1.2, 1.0); pRough = mix(0.45, 0.85, k); pMetal = 0.3 * (1.0 - k);
+  }
+  if (skin == 7) { // 焊接箱形截面：分段焊缝、边角加劲、喷码
+    float L = max(ex.x, ex.y); vec2 q = ex.x > ex.y ? vec2(uv.x, uv.y) : vec2(uv.y, uv.x); float hw = min(ex.x, ex.y);
+    float w1 = abs(mod(q.x + L, 2.4) - 1.2) - 1.2; float seam = smoothstep(0.035, 0.0, abs(w1)); float lip = smoothstep(0.02, 0.0, abs(hw - abs(q.y) - 0.07));
+    pN.xy += (ex.x > ex.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0)) * seam * sign(sin(q.x * 90.0)) * 0.35; col *= 1.0 - 0.28 * seam - 0.3 * lip;
+    col = mix(col, texA(L_RUST, tx) * vec3(0.8, 0.75, 2.2), seam * smoothstep(0.35, 0.7, vn(tx * 2.3)) * 0.7);
+  }
+  if (skin == 8) { // 玻璃钢叶片：光滑胶衣，前缘磨损
+    col = tint * (0.92 + 0.12 * big); pN = vec3(0.0, 0.0, 1.0); pRough = 0.32; pMetal = 0.0; col *= 1.0 - 0.25 * smoothstep(0.6, 0.85, vn(vec2(tx.x * 0.9, tx.y * 7.0)));
   }
   if (skin == 5) { // 过火：熏黑
     float k = smoothstep(0.28, 0.75, fbm(tx * 0.5 + 21.0) + 0.18 * uv.y / max(ex.y, 0.1)); col = mix(col, vec3(0.018, 0.016, 0.015), k * 0.93); pRough = mix(pRough, 0.97, k);
@@ -292,6 +306,12 @@ function discGeometry(): THREE.BufferGeometry {
   g.deleteAttribute('uv');
   return g;
 }
+/** 叶片段：梢部收窄的椭圆截面 */
+function bladeGeometry(): THREE.BufferGeometry {
+  const g = new THREE.CylinderGeometry(0.4, 0.5, 1, 18);
+  g.deleteAttribute('uv');
+  return g;
+}
 /** 弧面用的板：弦向多分几段 */
 function arcGeometry(n: number): THREE.BufferGeometry {
   const g = new THREE.BoxGeometry(1, 1, 1, 1, 1, n);
@@ -362,7 +382,8 @@ class Batch {
 }
 
 /** 钢构件截面：长条形的画成工字钢或圆管，其余保持板状 */
-function profile(pc: Piece): { shape: 'box' | 'ibeam' | 'pipe' | 'lattice' | 'disc' | 'arc'; axis: 0 | 1 | 2 } {
+type Shape = 'box' | 'ibeam' | 'pipe' | 'lattice' | 'disc' | 'arc' | 'blade';
+function profile(pc: Piece): { shape: Shape; axis: 0 | 1 | 2 } {
   const h = [pc.half.x, pc.half.y, pc.half.z];
   const axis = (h[1] >= h[0] && h[1] >= h[2] ? 1 : h[0] >= h[2] ? 0 : 2) as 0 | 1 | 2;
   const rest = h.filter((_, i) => i !== axis);
@@ -372,6 +393,8 @@ function profile(pc: Piece): { shape: 'box' | 'ibeam' | 'pipe' | 'lattice' | 'di
     if (d.skin === 'disc') return { shape: 'disc', axis: 1 };
   }
   if (pc.skin === 'lattice' && !pc.chunk) return { shape: 'lattice', axis };
+  if (pc.skin === 'blade' && !pc.chunk) return { shape: 'blade', axis };
+  if (pc.skin === 'plate' && !pc.chunk) return { shape: 'box', axis: 1 };
   const k = pc.member?.def.kind;
   const long = h[axis] > Math.max(...rest) * 2.4 && Math.min(...rest) > Math.max(...rest) * 0.4;
   if (pc.mat !== 'steel' || !long || (k && !['column', 'beam', 'leg', 'brace', 'post', 'truss'].includes(k))) return { shape: 'box', axis: 1 };
@@ -399,6 +422,7 @@ export class PieceRenderer {
   private pipe: Batch;
   private disc: Batch;
   private lattice: Batch;
+  private blade: Batch;
   private arc: Batch;
   private arcMat: Surface;
   private depth = arcDepth();
@@ -421,6 +445,7 @@ export class PieceRenderer {
     this.pipe = new Batch(pipeGeometry(), this.mat, 64, scene);
     this.disc = new Batch(discGeometry(), this.mat, 16, scene);
     this.lattice = new Batch(latticePiece(), this.mat, 32, scene);
+    this.blade = new Batch(bladeGeometry(), this.mat, 12, scene);
     this.arcMat = pieceMaterial(this.uniforms, q, true);
     this.arc = new Batch(arcGeometry(q === 'low' ? 3 : 6), this.arcMat, 64, scene, this.depth);
     this.chunks = [11, 23, 37].map((k) => new Batch(chunkGeometry(k), this.mat, 260, scene));
@@ -436,7 +461,7 @@ export class PieceRenderer {
   add(pc: Piece, p: V3, q: Q4): void {
     if (pc.skin === 'ball' || pc.skin === 'vehicle' || pc.skin === 'item') { this.slots[pc.id] = null; return; }
     const pf = profile(pc);
-    const batch = pf.shape === 'arc' ? this.arc : pf.shape === 'disc' ? this.disc : pf.shape === 'lattice' ? this.lattice : pf.shape === 'ibeam' ? this.ibeam : pf.shape === 'pipe' ? this.pipe : pc.chunk ? this.chunks[pc.id % 3] : this.box;
+    const batch = pf.shape === 'arc' ? this.arc : pf.shape === 'disc' ? this.disc : pf.shape === 'lattice' ? this.lattice : pf.shape === 'blade' ? this.blade : pf.shape === 'ibeam' ? this.ibeam : pf.shape === 'pipe' ? this.pipe : pc.chunk ? this.chunks[pc.id % 3] : this.box;
     const i = batch.alloc();
     let hx = pc.half.x * 2, hy = pc.half.y * 2, hz = pc.half.z * 2;
     const turn = pf.axis === 1 ? null : TURN[pf.axis];
@@ -512,7 +537,7 @@ export class PieceRenderer {
   }
 
   dispose(): void {
-    for (const b of [this.box, this.ibeam, this.pipe, this.disc, this.lattice, this.arc, ...this.chunks]) b.dispose();
+    for (const b of [this.box, this.ibeam, this.pipe, this.disc, this.lattice, this.blade, this.arc, ...this.chunks]) b.dispose();
     this.arcMat.dispose();
     this.depth.dispose();
     this.scene.remove(this.bars);

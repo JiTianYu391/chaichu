@@ -172,7 +172,7 @@ void main(){
   if (uDisk > 0.0 && d.y > 0.0) { float r = acos(clamp(mu, -1.0, 1.0)); float k = uNight > 0.9 ? smoothstep(0.0125, 0.0115, r) * 26.0 : smoothstep(0.0072, 0.0058, r) * 60.0; k += exp(-r * 46.0) * (uNight > 0.9 ? 0.25 : 0.35); col += uSunC * k * c.a * c.a * uDisk; }
   if (uNight > 0.9 && d.y > 0.02) { vec3 g = floor(d * 190.0); float n = hh(g); vec3 f = fract(d * 190.0) - 0.5; float b = step(0.9972, n) * smoothstep(0.32, 0.05, length(f)) * (0.3 + 0.7 * hh(g + 7.0)); col += vec3(0.9, 0.95, 1.0) * b * 0.16 * c.a * smoothstep(0.02, 0.3, d.y) * uDisk; }
   col = mix(col, uFog, smoothstep(0.075, 0.0, d.y) * uFogK);
-  col = mix(col, uGround, smoothstep(0.0, -0.05, d.y));
+  col = mix(col, uGround, smoothstep(-0.10, -0.32, d.y));
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>

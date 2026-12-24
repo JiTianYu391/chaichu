@@ -18,8 +18,8 @@ describe('倒塌过程中的内力', () => {
       b.wait(1 / 60);
       const B = big(b);
       if (!B) continue;
-      if (B.mass > 150_000) whole = B.mass;
-      else if (whole && top(b) > 8) { snap = top(b); piece = B.mass; }
+      if (!whole || B.mass > whole * 0.97) whole = Math.max(whole, B.mass);
+      else if (B.mass < whole * 0.85 && top(b) > 8) { snap = top(b); piece = B.mass; }
     }
     // 折断时顶部离地还有好几米，说明不是砸到地上才碎的
     expect(snap).toBeGreaterThan(8);
@@ -28,10 +28,10 @@ describe('倒塌过程中的内力', () => {
     expect(piece / whole).toBeLessThan(0.85);
   });
 
-  it('底圈砍掉四成后，剩下的砖被压酥，烟囱自己倒下', () => {
+  it('底圈砍掉三分之一后，剩下的砖被压酥，烟囱自己倒下', () => {
     const b = new Bot('chimney', tools({ hammer: 4 }));
     const S = b.s.sim;
-    const base = S.members.filter((m) => m.def.kind === 'ring' && m.def.pos.y < 1.2 && m.def.pos.x > 0.3);
+    const base = S.members.filter((m) => m.def.kind === 'ring' && m.def.pos.y < 1.5 && m.def.pos.x > 1.2);
     expect(base.length).toBe(4);
     for (const m of base) b.hammerDown(m, 1.2);
     b.settle(20);
@@ -40,7 +40,7 @@ describe('倒塌过程中的内力', () => {
 
   it('只敲掉一块砖不会倒', () => {
     const b = new Bot('chimney', tools({ hammer: 4 }));
-    b.hammerDown(b.s.sim.members.find((m) => m.def.kind === 'ring' && m.def.pos.y < 1.2 && m.def.pos.x > 1.5)!, 1.2);
+    b.hammerDown(b.s.sim.members.find((m) => m.def.kind === 'ring' && m.def.pos.y < 1.5 && m.def.pos.x > 1.5)!, 1.2);
     b.wait(20);
     expect(b.s.sim.metrics.demolished).toBeLessThan(0.05);
   });

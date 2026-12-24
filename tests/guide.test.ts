@@ -13,8 +13,10 @@ describe('回皮卡的路线', () => {
   it('隔着楼也能绕过去，路线不穿墙', () => {
     for (const L of LEVELS) {
       const s = new Session(RAPIER, L, tools, 'g', { sandbox: true });
-      const p = truckPath(s.sim, v3(-3, 0, -13), L.truck.pos);
-      expect(p[0].x).toBeCloseTo(-3); expect(p[p.length - 1].x).toBeCloseTo(L.truck.pos.x);
+      // 核电站从坑底出发：北墙的缺口是唯一的出路，还要绕开瓦砾堆；水坝上游被坝肩封死，从下游出发
+      const from = L.id === 'reactor' ? v3(-2, 0, -22) : L.id === 'dam' ? v3(-3, 0, 15) : v3(-3, 0, -13);
+      const p = truckPath(s.sim, from, L.truck.pos, L.mounds);
+      expect(p[0].x).toBeCloseTo(from.x); expect(p[p.length - 1].x).toBeCloseTo(L.truck.pos.x);
       // 沿途每 0.5 米取一点，胸口高度不能落在构件里（离皮卡 2 米内除外）
       let inside = 0;
       for (let i = 0; i + 1 < p.length; i++) {
@@ -22,6 +24,7 @@ describe('回皮卡的路线', () => {
         for (let d = 0; d < l; d += 0.5) {
           const x = p[i].x + ((p[i + 1].x - p[i].x) * d) / l, z = p[i].z + ((p[i + 1].z - p[i].z) * d) / l;
           if (s.sim.members.some((m) => Math.abs(m.def.pos.x - x) < m.def.half.x && Math.abs(m.def.pos.z - z) < m.def.half.z && Math.abs(m.def.pos.y - 1) < m.def.half.y)) inside++;
+          if (L.mounds?.some((m) => Math.hypot((x - m.x) / m.rx, (z - m.z) / m.rz) < 0.93)) inside++;
         }
       }
       expect(inside, L.id).toBe(0);
