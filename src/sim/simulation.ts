@@ -1978,7 +1978,13 @@ export class Simulation {
 
   /** 必须真的落下来：脱离后仍停在高处的部分不算拆除 */
   private isCleared(b: Body): boolean {
-    return this.topOf(b) <= Math.max(2.6, this.height0 * 0.4);
+    if (this.topOf(b) <= Math.max(2.6, this.height0 * 0.4)) return true;
+    // 已经倒下、只是斜架在废墟上的也算：整体歪过 45 度，重心落到原高的四成以下
+    const ref = b.pieces.find((p) => p.member);
+    if (!ref?.member || qRot(qMul(this.pieceRot(ref), qConj(ref.member.def.q)), v3(0, 1, 0)).y > 0.7) return false;
+    let m = 0, y = 0;
+    for (const p of b.pieces) { m += p.mass; y += p.mass * this.piecePos(p).y; }
+    return y / m <= this.height0 * 0.4;
   }
 
   /** 是否已基本静止 */

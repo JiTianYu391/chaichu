@@ -465,7 +465,7 @@ export function buildScenery(level: LevelDef, u: PieceUniforms): { group: THREE.
   if (zone) {
     const tex = stripeTexture('rgba(236,168,14,0.0)', 'rgba(236,168,14,1.0)', 128);
     tex.repeat.set((zone.hx * 2) / 3, (zone.hz * 2) / 3);
-    const pl = new THREE.Mesh(new THREE.PlaneGeometry(zone.hx * 2, zone.hz * 2), low ? new THREE.MeshLambertMaterial({ map: tex, transparent: true, opacity: 0.5, depthWrite: false }) : new THREE.MeshStandardMaterial({ map: tex, transparent: true, opacity: 0.5, depthWrite: false, roughness: 0.85 }));
+    const pl = new THREE.Mesh(new THREE.PlaneGeometry(zone.hx * 2, zone.hz * 2), low ? new THREE.MeshLambertMaterial({ map: tex, transparent: true, opacity: 0.42, depthWrite: false }) : new THREE.MeshStandardMaterial({ map: tex, transparent: true, opacity: 0.42, depthWrite: false, roughness: 0.85 }));
     pl.rotation.x = -Math.PI / 2;
     pl.position.set(zone.cx, 0.04, zone.cz);
     pl.receiveShadow = true;

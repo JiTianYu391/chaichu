@@ -50,3 +50,15 @@ describe('高耸建筑：随手打法也能达标', () => {
     expect(b.s.zoneFraction()).toBeGreaterThan(0.6);
   });
 });
+
+describe('拆除判定', () => {
+  it('塔吊整根倒下后斜架着，也算拆掉', () => {
+    const b = new Bot('crane', tools({ blast: 5 })), S = b.s.sim;
+    // 药包贴在东侧两条腿的外侧面：塔身会整根倒下，被自己的起重臂架住
+    for (const m of b.live(b.s.level.build().key)) { const c = S.piecePos(m.piece); S.addCharge(m.piece, { x: c.x + 0.14, y: 1.6, z: c.z }, { x: 1, y: 0, z: 0 }, 3, 0); }
+    b.s.detonate();
+    b.settle(30);
+    expect(S.metrics.demolished).toBeGreaterThan(0.85);
+    expect(b.s.zoneFraction()).toBeGreaterThan(0.6);
+  });
+});

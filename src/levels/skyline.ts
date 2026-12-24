@@ -112,7 +112,7 @@ export function towerCrane(): Built {
   block(bp, { x: 2, z: -21, w: 16, d: 6, floors: 2, h: 3, mat: 'panel', tint: 0xe2ddd0, group: 'dorm' });
   return {
     bp, key: [legs[0], legs[3]], minor: [cab, hook],
-    targets: { 'ground-leg': 0.42, 'leg-slab': 0.3, 'brace-leg': 0.3, mast: 0.15, jib: 0.22, tie: 0.22, cab: 0.15 },
+    targets: { 'ground-leg': 0.42, 'leg-slab': 0.3, 'brace-leg': 0.3, mast: 0.28, jib: 0.35, tie: 0.35, cab: 0.15 },
   };
 }
 

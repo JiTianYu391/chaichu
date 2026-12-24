@@ -45,6 +45,10 @@ void main(){
 const BLUR = /* glsl */ `${H} uniform sampler2D uT; uniform vec2 uStep;
 void main(){ vec2 c = textureLod(uT, vUv, 0.0).rg; float s = c.r, w = 1.0; for (int i = -3; i <= 3; i++) { if (i == 0) continue; vec2 q = textureLod(uT, vUv + uStep * float(i), 0.0).rg; float k = exp(-float(i * i) * 0.14) * max(0.0, 1.0 - abs(q.g - c.g) / (0.05 + c.g * 0.025)); s += q.r * k; w += k; } gl_FragColor = vec4(s / w, c.g, 0.0, 1.0); }`;
 
+/** 烟尘柔化：3×3 邻域平均掉步进的抖动点，深度差大的不混 */
+const SOFT = /* glsl */ `${H} uniform sampler2D uT, uZ; uniform vec2 uPx;
+void main(){ float z = textureLod(uZ, vUv, 0.0).r; vec4 s = vec4(0.0); float w = 0.0; for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec2 u = vUv + vec2(float(x), float(y)) * uPx; float k = (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0) / (0.03 + abs(textureLod(uZ, u, 0.0).r - z) / max(z, 0.5)); s += textureLod(uT, u, 0.0) * k; w += k; } gl_FragColor = s / w; }`;
+
 /** 辉光：逐级缩小再逐级放大（Jimenez，双重滤波），能量守恒，不设阈值 */
 const DOWN = /* glsl */ `${H} uniform sampler2D uT; uniform vec2 uPx; uniform float uFirst;
 vec3 S(vec2 o){ vec3 c = min(textureLod(uT, vUv + o * uPx, 0.0).rgb, vec3(400.0)); return uFirst > 0.5 ? c / (1.0 + 0.12 * max(c.r, max(c.g, c.b))) : c; }
@@ -95,9 +99,9 @@ export interface PostLook { fog: THREE.Color; fogK: number; sun: THREE.Color; su
 /** 中、高画质的画面管线：线性 HDR 渲染，再合成到屏幕 */
 export class Post {
   private main: RT | null = null;
-  private z!: RT; private ao!: RT; private ao2!: RT; private dust!: RT; private mips: RT[] = [];
+  private z!: RT; private ao!: RT; private ao2!: RT; private dust!: RT; private dust2!: RT; private mips: RT[] = [];
   private quad = new FullScreenQuad();
-  private m: Record<'depth' | 'ao' | 'blur' | 'down' | 'up' | 'comp', THREE.ShaderMaterial>;
+  private m: Record<'depth' | 'ao' | 'blur' | 'soft' | 'down' | 'up' | 'comp', THREE.ShaderMaterial>;
   private w = 0; private h = 0;
   private t = 0;
   /** 内部渲染倍率，机器吃力时调低，界面仍是全分辨率 */
@@ -121,9 +125,10 @@ export class Post {
       depth: mk(DEPTH, { uD: null, uNF: V(), uPx: V() }),
       ao: mk(AO, { uZ: null, uPx: V(), uTan: V(), uR: 1.5 }, { SLICES: q === 'high' ? 3 : 2, TAPS: q === 'high' ? 6 : 4 }),
       blur: mk(BLUR, { uT: null, uStep: V() }),
+      soft: mk(SOFT, { uT: null, uZ: null, uPx: V() }),
       down: mk(DOWN, { uT: null, uPx: V(), uFirst: 0 }),
       up: mk(UP, { uT: null, uPx: V() }, {}, { transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor }),
-      comp: mk(COMP, { uC: null, uD: null, uAO: null, uZ: null, uDust: null, uBloom: null, uNF: V(), uHalf: V(), uTan: V(), uFogC: V3(), uSunC: V3(), uSunV: V3(), uUpV: V3(), uFogK: 0, uFall: 0.011, uCamY: 0, uExp: 1, uHasDust: 0, uTime: 0, uGlow: 0.05, uSat: 1.32 }),
+      comp: mk(COMP, { uC: null, uD: null, uAO: null, uZ: null, uDust: null, uBloom: null, uNF: V(), uHalf: V(), uTan: V(), uFogC: V3(), uSunC: V3(), uSunV: V3(), uUpV: V3(), uFogK: 0, uFall: 0.011, uCamY: 0, uExp: 1, uHasDust: 0, uTime: 0, uGlow: 0.05, uSat: 1.2 }),
     };
   }
 
@@ -140,6 +145,7 @@ export class Post {
     this.ao = new THREE.WebGLRenderTarget(hw, hh, near);
     this.ao2 = new THREE.WebGLRenderTarget(hw, hh, near);
     this.dust = new THREE.WebGLRenderTarget(hw, hh, o);
+    this.dust2 = new THREE.WebGLRenderTarget(hw, hh, o);
     for (let i = 0, x = hw, y = hh; i < (this.q === 'high' ? 6 : 5) && Math.min(x, y) > 4; i++, x >>= 1, y >>= 1) this.mips.push(new THREE.WebGLRenderTarget(x, y, o));
   }
   private pass(m: THREE.ShaderMaterial, to: RT | null): void { this.quad.material = m; this.r.setRenderTarget(to); this.quad.render(this.r); }
@@ -162,12 +168,16 @@ export class Post {
     m.blur.uniforms.uT.value = this.ao.texture; m.blur.uniforms.uStep.value.set(1 / hw, 0); this.pass(m.blur, this.ao2);
     m.blur.uniforms.uT.value = this.ao2.texture; m.blur.uniforms.uStep.value.set(0, 1 / hh); this.pass(m.blur, this.ao);
     const has = !!dust?.active;
-    if (has) dust!.render(this.dust, this.z.texture, cam, L.fog, L.fogK);
+    if (has) {
+      dust!.render(this.dust, this.z.texture, cam, L.fog, L.fogK);
+      m.soft.uniforms.uT.value = this.dust.texture; m.soft.uniforms.uZ.value = this.z.texture; m.soft.uniforms.uPx.value.set(1 / hw, 1 / hh);
+      this.pass(m.soft, this.dust2);
+    }
     let src: THREE.Texture = main.texture, sw = w, sh = h;
     this.mips.forEach((t, i) => { m.down.uniforms.uT.value = src; m.down.uniforms.uPx.value.set(1 / sw, 1 / sh); m.down.uniforms.uFirst.value = i ? 0 : 1; this.pass(m.down, t); src = t.texture; sw = t.width; sh = t.height; });
     for (let i = this.mips.length - 1; i > 0; i--) { const t = this.mips[i]; m.up.uniforms.uT.value = t.texture; m.up.uniforms.uPx.value.set(1 / t.width, 1 / t.height); this.pass(m.up, this.mips[i - 1]); }
     const c = m.comp.uniforms;
-    c.uC.value = main.texture; c.uD.value = main.depthTexture; c.uAO.value = this.ao.texture; c.uZ.value = this.z.texture; c.uDust.value = this.dust.texture; c.uBloom.value = this.mips[0].texture;
+    c.uC.value = main.texture; c.uD.value = main.depthTexture; c.uAO.value = this.ao.texture; c.uZ.value = this.z.texture; c.uDust.value = this.dust2.texture; c.uBloom.value = this.mips[0].texture;
     c.uNF.value.set(cam.near, cam.far); c.uHalf.value.set(1 / hw, 1 / hh); c.uTan.value.set(tx, ty);
     c.uFogC.value.set(L.fog.r, L.fog.g, L.fog.b); c.uSunC.value.set(L.sun.r, L.sun.g, L.sun.b); c.uSunV.value.copy(L.sunDir).transformDirection(cam.matrixWorldInverse); c.uUpV.value.set(0, 1, 0).transformDirection(cam.matrixWorldInverse);
     c.uFogK.value = L.fogK; c.uCamY.value = Math.max(0, cam.matrixWorld.elements[13]); c.uExp.value = L.exposure; c.uHasDust.value = has ? 1 : 0; c.uTime.value = this.t; c.uGlow.value = 0.045 + 0.05 * L.night;
@@ -184,7 +194,7 @@ export class Post {
   private free(): void {
     if (!this.main) return;
     this.main.depthTexture?.dispose();
-    for (const t of [this.main, this.z, this.ao, this.ao2, this.dust, ...this.mips]) t.dispose();
+    for (const t of [this.main, this.z, this.ao, this.ao2, this.dust, this.dust2, ...this.mips]) t.dispose();
     this.mips = []; this.main = null;
   }
   dispose(): void { this.free(); for (const m of Object.values(this.m)) m.dispose(); this.quad.dispose(); }
