@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { V3 } from '../core/math';
+import type { DustSim } from './dust';
 import { propMat } from './mats';
 
 /** 可平铺的团絮噪声，烟尘的轮廓与明暗都取自它 */
@@ -61,13 +62,13 @@ class Cloud {
           vG = vec3(position.y / max(0.01, s), viewMatrix[1][0], viewMatrix[1][1]);
           gl_Position = projectionMatrix * mv; gl_PointSize = aDat.y <= 0.0 ? 0.0 : min(1000.0, s * uScale / max(0.3, near)); }`,
       fragmentShader: additive ? /* glsl */ `
-        varying vec3 vC; varying vec2 vD;
+        varying vec3 vC; varying vec2 vD; uniform float uGain;
         void main(){
           vec2 p = gl_PointCoord - 0.5; float s = vD.y * 6.283, d = length(p), a = atan(p.y, p.x);
           float r = 0.42 + 0.045 * sin(a * 3.0 + s) + 0.03 * sin(a * 5.0 - s * 2.0);
           float k = smoothstep(r, r * 0.15, d) * vD.x;
           if (k < 0.004) discard;
-          gl_FragColor = vec4(vC / max(0.05, toneMappingExposure) * 0.9, k);
+          gl_FragColor = vec4(vC * uGain, k);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }` : /* glsl */ `
@@ -205,7 +206,9 @@ const DUST: Record<string, number> = { brick: 0xc99a80, concrete: 0xcfcdc8, stee
 
 export class Effects {
   readonly group = new THREE.Group();
-  private uni = { uScale: { value: 800 }, uAmb: { value: new THREE.Color(1, 1, 1) }, uSunC: { value: new THREE.Color(1, 1, 1) }, uSunV: { value: new THREE.Vector3(0, 1, 0) }, uN: { value: puffNoise() } };
+  private uni = { uScale: { value: 800 }, uAmb: { value: new THREE.Color(1, 1, 1) }, uSunC: { value: new THREE.Color(1, 1, 1) }, uSunV: { value: new THREE.Vector3(0, 1, 0) }, uN: { value: puffNoise() }, uGain: { value: 1 } };
+  /** 中、高画质的三维流体烟尘；有它时大团的尘都交给它，贴片只画手边的小尘 */
+  fluid: DustSim | null = null;
   readonly dust: Cloud;
   /** 大体量倒塌的滚滚尘云：单独一池，不会被零碎小尘挤掉 */
   readonly billows: Cloud;
@@ -219,6 +222,7 @@ export class Effects {
   /** scale：建筑体量，1 = 小楼，4 = 几千吨的大家伙 */
   constructor(q: 'low' | 'medium' | 'high', ambient: THREE.Color, sun: THREE.Color, private sunDir: THREE.Vector3, private exposure: number, readonly scale = 1) {
     this.uni.uAmb.value.copy(ambient);
+    this.uni.uGain.value = 0.9 / Math.max(0.05, exposure);
     this.uni.uSunC.value.copy(sun).multiplyScalar(0.34);
     this.density = q === 'high' ? 1 : q === 'medium' ? 0.65 : 0.35;
     this.dust = new Cloud(q === 'high' ? 1600 : q === 'medium' ? 900 : 420, false, this.uni);
@@ -241,6 +245,11 @@ export class Effects {
   private n(x: number): number { const v = x * this.density; return Math.floor(v) + (Math.random() < v % 1 ? 1 : 0); }
 
   puff(p: V3, mat: string, size: number, count: number, spread = 1): void {
+    if (this.fluid && size > 0.9) {
+      const v = spread * 1.4;
+      this.fluid.splat({ x: p.x, y: Math.max(size * 0.4, p.y), z: p.z }, 0.7 + size * 0.75, { x: rnd(-v, v), y: rnd(0, v * 0.7), z: rnd(-v, v) }, 0.16 + 0.05 * count, 0, mat);
+      count *= 0.3; size *= 0.7;
+    }
     this.c.setHex(DUST[mat] ?? DUST.concrete);
     for (let i = this.n(count); i > 0; i--) {
       const g = rnd(0.88, 1.06);
@@ -255,6 +264,12 @@ export class Effects {
 
   /** 一团大尘云：从 p 出发沿 out 向外翻滚。每秒数量有上限，倒得再乱也不会糊满屏幕 */
   billow(p: V3, mat: string, out: V3, k = 1, thick = 1): void {
+    if (this.fluid) {
+      const G = this.scale * k, v = Math.sqrt(G), r = rnd(1.5, 2.3) * G, l = Math.hypot(out.x, out.z) || 1, sp = rnd(2, 7) * v;
+      this.fluid.splat({ x: p.x + rnd(-0.4, 0.4) * r, y: Math.max(r * 0.3, p.y), z: p.z + rnd(-0.4, 0.4) * r }, r,
+        { x: (out.x / l) * sp + rnd(-2, 2) * v, y: rnd(0.2, 2.2) * v, z: (out.z / l) * sp + rnd(-2, 2) * v }, 0.7 * thick, 5 * v * thick, mat, 0.4);
+      return;
+    }
     if (this.quota < 1) return;
     this.quota--;
     const G = this.scale * k, v = Math.sqrt(G), s0 = rnd(1.4, 2.4) * G, l = Math.hypot(out.x, out.z) || 1, sp = rnd(1.5, 6.5) * v;
@@ -268,6 +283,11 @@ export class Effects {
 
   /** 贴地向外翻滚的尘浪 */
   roll(p: V3, mat: string, k: number): void {
+    if (this.fluid) {
+      const a = rnd(0, 6.283), v = rnd(1.5, 4) * (0.6 + k * 0.5), r = 1.3 + k * 0.9;
+      this.fluid.splat({ x: p.x, y: r * 0.35, z: p.z }, r, { x: Math.cos(a) * v, y: 0.6, z: Math.sin(a) * v }, 0.4, 5 + 3 * k, mat, 0.3);
+      return;
+    }
     this.c.setHex(DUST[mat] ?? DUST.concrete);
     for (let i = this.n(1.5 + k * 3); i > 0; i--) {
       const a = rnd(0, 6.283), v = rnd(1.5, 4) * (0.6 + k * 0.5);
@@ -302,6 +322,7 @@ export class Effects {
     this.fire.emit(p, { x: 0, y: 0, z: 0 }, 0.16, 5 * s, 9 * s, 1, this.c);
     const smoke = new THREE.Color(0x6b655e);
     for (let i = this.n(16); i > 0; i--) this.dust.emit(p, { x: rnd(-5, 5) * s, y: rnd(0, 6) * s, z: rnd(-5, 5) * s }, rnd(1.2, 2.8), 0.7 * s, rnd(2.4, 4) * s, rnd(0.4, 0.7), smoke.clone().multiplyScalar(rnd(0.7, 1.3)));
+    if (this.fluid) this.fluid.splat(p, 1.6 + s * 0.9, { x: 0, y: 2.5 * s, z: 0 }, 0.5, 26 * s, 'steel', 0.14);
     const l = this.lights.reduce((a, b) => (a.t < b.t ? a : b));
     l.l.position.set(p.x, p.y + 0.5, p.z);
     l.t = 1;
@@ -309,6 +330,7 @@ export class Effects {
 
   update(dt: number, cam: THREE.Camera): void {
     this.uni.uSunV.value.copy(this.sunDir).transformDirection(cam.matrixWorldInverse);
+    this.fluid?.update(dt);
     this.quota = Math.min(14, this.quota + dt * 64 * this.density);
     this.billows.update(dt);
     this.dust.update(dt);
@@ -320,7 +342,7 @@ export class Effects {
     }
   }
 
-  clear(): void { this.billows.clear(); this.dust.clear(); this.fire.clear(); this.bits.clear(); }
+  clear(): void { this.fluid?.clear(); this.billows.clear(); this.dust.clear(); this.fire.clear(); this.bits.clear(); }
 
   dispose(): void {
     this.uni.uN.value.dispose();

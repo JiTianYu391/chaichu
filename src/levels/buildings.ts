@@ -1,6 +1,6 @@
 import { norm, sub, v3 } from '../core/math';
 import { Blueprint, type FrameIndex, buildFrame, gableRoof } from '../sim/blueprint';
-import { block, grow, gusset, pierWall, polar, ringBeam, yaw } from './parts';
+import { block, grow, lean, gusset, pierWall, polar, ringBeam, yaw } from './parts';
 
 export interface Built {
   bp: Blueprint;
@@ -191,6 +191,7 @@ export function chimney(rings = 17, scale = 1.45): Built {
     }
   }
   grow(bp, scale);
+  lean(bp, 0.05);
   block(bp, { x: -16, z: 0, w: 8, d: 11, floors: 3, h: 3, mat: 'brick', tint: 0xd8b48c, group: 'west' });
   block(bp, { x: 0, z: -17, w: 13, d: 7, floors: 3, h: 3, mat: 'panel', tint: 0xc9d3dc, group: 'northside' });
   block(bp, { x: 0, z: 17, w: 13, d: 7, floors: 2, h: 3.2, mat: 'brick', tint: 0xcf9f7a, group: 'south' });
@@ -200,7 +201,7 @@ export function chimney(rings = 17, scale = 1.45): Built {
     bp, key: east, minor: [ids[rings - 1][3]],
     // 底圈上沿的砖缝承受全部自重与倾覆弯矩，是最先开裂的薄弱面；
     // 上部筒身有环向钢箍，基础有锚固，都更强。底圈开缺口后就沿这道缝整体倾倒
-    targets: { 'base-seam': 0.2 }, fixed: { 'ground-ring': 8, 'ring-ring': 0.45 * scale, hoop: scale, mono: 4 },
+    targets: { 'base-seam': 0.25 }, fixed: { 'ground-ring': 8, 'ring-ring': 0.8 * scale, hoop: scale, mono: 4 },
   };
 }
 

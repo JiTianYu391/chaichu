@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { OVERLAY } from './post';
 import type { V3 } from '../core/math';
 import { propMat } from './mats';
 import { ballModel, craneBase, excavatorBase, latticeGeometry, limbModel, pinModel, ramModel, sheaveModel } from './models';
@@ -166,6 +167,7 @@ export function label(text: string, bg = '#1f2226', fg = '#ffffff', w = 128): TH
   t.colorSpace = THREE.SRGBColorSpace;
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true, sizeAttenuation: true, toneMapped: false, fog: false }));
   s.renderOrder = 20;
+  s.layers.set(OVERLAY);
   s.scale.set((0.5 * c.width) / 128, 0.5, 1);
   return s;
 }

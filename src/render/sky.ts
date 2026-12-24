@@ -65,9 +65,9 @@ void main(){
 }`;
 
 const MAP_GLSL = /* glsl */ `
-const float ZMAX = 1.6232; // 图边对应天顶角 93°
-vec3 mapDir(vec2 uv){ vec2 p = uv * 2.0 - 1.0; float r = length(p), a = min(r, 1.0) * ZMAX; return r < 1e-5 ? vec3(0,1,0) : vec3(p.x / r * sin(a), cos(a), p.y / r * sin(a)); }
-vec2 mapUv(vec3 d){ float a = acos(clamp(d.y, -1.0, 1.0)) / ZMAX; float l = length(d.xz); return l < 1e-5 ? vec2(0.5) : d.xz / l * min(a, 1.0) * 0.5 + 0.5; }
+const float ZMAX = 1.6232; // 图边对应天顶角 93°；半径取幂，把更多像素留给看得最多的地平线附近
+vec3 mapDir(vec2 uv){ vec2 p = uv * 2.0 - 1.0; float r = length(p), a = (1.0 - pow(1.0 - min(r, 1.0), 1.42857)) * ZMAX; return r < 1e-5 ? vec3(0,1,0) : vec3(p.x / r * sin(a), cos(a), p.y / r * sin(a)); }
+vec2 mapUv(vec3 d){ float a = acos(clamp(d.y, -1.0, 1.0)) / ZMAX; float l = length(d.xz); return l < 1e-5 ? vec2(0.5) : d.xz / l * (1.0 - pow(1.0 - min(a, 1.0), 0.7)) * 0.5 + 0.5; }
 `;
 
 const AIR_FS = /* glsl */ `
@@ -96,14 +96,15 @@ float density(vec3 p, float cov, float h, bool fine){
   float g = mix(st, cu, uType);
   if (g <= 0.0) return 0.0;
   vec3 q = vec3(p.x, p.y * 1.1, p.z) + vec3(uOff.x, 0.0, uOff.y) + vec3(0.35, 0.0, 0.2) * h * 420.0;
-  vec4 n = textureLod(uShape, q / 6200.0, 0.0);
+  vec4 n = textureLod(uShape, q / 5200.0, 0.0);
   float w = n.g * 0.625 + n.b * 0.25 + n.a * 0.125;
   float b = rm(n.r, (1.0 - w) * 0.55, 1.0) * g;
   float d = rm(b, 1.0 - cov, 1.0) * cov;
   if (d <= 0.0 || !fine) return d;
-  float e = textureLod(uDetail, q / 980.0, 0.0).r * 0.68 + textureLod(uDetail, q.zxy / 260.0, 0.0).r * 0.32;
+  float e = textureLod(uDetail, q / 760.0, 0.0).r * 0.52 + textureLod(uDetail, q.zxy / 210.0 + 0.3, 0.0).r * 0.48;
   float m = mix(e, 1.0 - e, clamp(h * 6.0, 0.0, 1.0)); // 底部丝缕，上部菜花状
-  return rm(d, m * 0.72 * (1.0 - d * 0.7), 1.0);
+  d = rm(d, m * 0.92 * (1.0 - d * 0.65), 1.0);
+  return min(1.0, max(0.0, d - 0.015) * mix(1.2, 2.6, uType)); // 边缘收紧，云朵轮廓清楚
 }
 float hg(float c, float g){ float k = 1.0 + g * g - 2.0 * g * c; return (1.0 - g * g) / (12.5664 * k * sqrt(k)); }
 float phase(float c, float a){ return mix(hg(c, 0.78 * a), hg(c, -0.28 * a), 0.45); }
@@ -241,7 +242,7 @@ export class CloudSky {
     const E = p.tint.map((k) => k * p.power);
     const tr = sunTransmittance(this.sun.y, p.haze), tc = sunTransmittance(this.sun.y, p.haze, p.base);
     // 云层挡掉的直射光，按云量估一个平均值
-    const block = THREE.MathUtils.smoothstep(p.cover, 0.55, 0.85) * 0.93;
+    const block = THREE.MathUtils.smoothstep(p.cover, 0.55, 0.85) * 0.8;
     this.sunColor = new THREE.Color(E[0] * tr[0] * (1 - block), E[1] * tr[1] * (1 - block), E[2] * tr[2] * (1 - block));
     // 地面看到的天空：几个方向取平均
     const avg = (y: number): THREE.Vector3 => {

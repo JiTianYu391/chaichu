@@ -163,13 +163,13 @@ const TAKEOVER: LevelDef[] = [
   },
   {
     id: 'chimney', name: '化工厂老烟囱', tag: '烟囱', client: '钱满仓', theme: 'works', time: 'dusk', radius: 23,
-    brief: '检查组下周到，烟囱得先没。三面都是房子，东边那条空道是唯一的出路。别问为什么这么急。',
-    tip: '在东侧底部开一个缺口，留住西侧的砖当“铰链”，烟囱会朝缺口方向躺下去。',
+    brief: '检查组下周到，烟囱得先没。它自己已经往东歪了，三面又都是房子，东边那条空道是唯一的出路。别问为什么这么急。',
+    tip: '在东侧底部开一个缺口，留住西侧的砖当“铰链”，烟囱会朝缺口方向躺下去。凿完还站着，就接着往上凿东边第二圈。',
     build: () => chimney(), fee: 10500, alarm: 100, lateFee: 40, neighborCost: 9000,
-    zone: { cx: 25, cz: 0, hx: 25, hz: 9 },
+    zone: { cx: 27, cz: 0, hx: 27, hz: 12.5 },
     goals: [
       { type: 'demolish', min: 0.85, text: '拆除至少 85%' },
-      { type: 'zone', min: 0.65, text: '六成半以上废墟落在东侧通道' },
+      { type: 'zone', min: 0.6, text: '六成以上废墟落在东侧通道' },
       { type: 'neighbor', max: 0.06, text: '三面邻楼损坏不超过 6%' },
     ],
     extras: [

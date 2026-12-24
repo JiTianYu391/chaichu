@@ -37,17 +37,17 @@ function streetDist(g: Grid, x: number, z: number): [number, number] {
   return [near(x > 0 ? x - g.e : g.w - x, BLOCK_X), z > (g.front + g.back) / 2 ? near(z - g.front, BLOCK_Z) : near(g.back - z, BLOCK_Z)];
 }
 
-function groundMaterial(k: Look, hx: number, hz: number, cx: number, front: number, grid: Grid | null): THREE.Material {
+function groundMaterial(k: Look, hx: number, hz: number, cx: number, front: number, grid: Grid | null, wet: number): THREE.Material {
   const low = matQuality() === 'low';
   const m = low ? new THREE.MeshLambertMaterial() : new THREE.MeshStandardMaterial({ roughness: 1 });
   const A = layer(k.pad), B = layer(k.out);
   m.defines = { ...m.defines, QUAL: low ? 0 : 1, ...(grid ? { GRID: 1 } : {}) };
   m.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, TEX, { uPad: { value: new THREE.Color(k.padTint) }, uOut: { value: new THREE.Color(k.outTint) }, uEx: { value: new THREE.Vector3(hx, hz, cx) }, uGrid: { value: grid ? new THREE.Vector4(grid.w, grid.e, grid.back, grid.front) : new THREE.Vector4() } });
+    Object.assign(s.uniforms, TEX, { uPad: { value: new THREE.Color(k.padTint) }, uOut: { value: new THREE.Color(k.outTint) }, uEx: { value: new THREE.Vector3(hx, hz, cx) }, uWet: { value: wet }, uGrid: { value: grid ? new THREE.Vector4(grid.w, grid.e, grid.back, grid.front) : new THREE.Vector4() } });
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vG; varying mat3 vTb;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvG = vec2(position.x, -position.y); vTb = mat3(viewMatrix);');
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>
-        varying vec2 vG; varying mat3 vTb; uniform vec3 uPad, uOut, uEx; uniform vec4 uGrid; ${TEX_GLSL}
+        varying vec2 vG; varying mat3 vTb; uniform vec3 uPad, uOut, uEx; uniform vec4 uGrid; uniform float uWet; ${TEX_GLSL}
         float street(float d, float step){ return d < -step * 0.5 ? 1e3 : abs(d - step * max(0.0, floor(d / step + 0.5))); }
         vec3 gN = vec3(0.0, 0.0, 1.0); float gR = 0.95;
         float gh(vec2 p){ p = fract(p*vec2(123.34,345.45)); p += dot(p,p+34.345); return fract(p.x*p.y); }
@@ -98,8 +98,15 @@ function groundMaterial(k: Look, hx: number, hz: number, cx: number, front: numb
           #endif
           // 车辙
           float t = abs(abs(vG.x - uEx.z - 5.0 - 2.5 * sin(vG.y * 0.11)) - 0.9); float tr = smoothstep(0.32, 0.1, t) * smoothstep(-9.0, 6.0, vG.y) * smoothstep(${front.toFixed(1)}, ${(front - 3).toFixed(1)}, vG.y) * (1.0 - k) * (0.5 + 0.5 * gn(vG * vec2(1.0, 3.0))); c *= 1.0 - 0.35 * tr;
+          #if QUAL > 0
+          // 工地地面不是一个颜色：碾实发白的、翻起来的湿土、低处的积水
+          float site = 1.0 - k, a0 = gn(vG * 0.075 + 21.0) * 0.65 + gn(vG * 0.31 + 4.0) * 0.35, dry = smoothstep(0.50, 0.68, gn(vG * 0.052 + 40.0) * 0.7 + gn(vG * 0.23) * 0.3);
+          c = mix(c, vec3(dot(c, vec3(0.34))) * vec3(1.42, 1.34, 1.22), dry * site * 0.6);
+          float damp = smoothstep(0.56, 0.72, a0 + uWet * 0.05) * site * (0.35 + 0.65 * uWet); c *= 1.0 - 0.34 * damp; n.z = mix(n.z, 0.66, damp);
+          float pool = smoothstep(0.775, 0.79, a0 + uWet * 0.055 + 0.03 * gn(vG * 1.9)) * site * step(0.2, uWet); c = mix(c, vec3(0.05, 0.045, 0.038), pool * 0.85); n = mix(n, vec3(0.0, 0.0, 0.06), pool);
+          #endif
           diffuseColor.rgb = c; gN = n; gR = n.z; }`)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(gR, 0.3, 1.0);')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(gR, 0.05, 1.0);')
       .replace('#include <normal_fragment_maps>', low ? '' : 'normal = normalize(vTb * vec3(gN.x, 1.0, gN.y));');
   };
   m.customProgramCacheKey = () => `ground-${low}-${A}-${B}-${front}-${!!grid}`;
@@ -276,7 +283,7 @@ export function buildScenery(level: LevelDef, u: PieceUniforms): { group: THREE.
   const cityish = level.theme === 'city' || level.theme === 'lot';
   const grid: Grid | null = cityish ? { w: -HX - 10, e: Math.max(HX + 10, zone ? zone.cx + zone.hx + 9 : 0), back: zB - 11, front: RZ } : null;
   const onStreet = (x: number, z: number, pad: number): boolean => !!grid && Math.min(...streetDist(grid, x, z)) < 5.6 + pad;
-  const ground = new THREE.Mesh(new THREE.CircleGeometry(950, 64), groundMaterial(K, zone ? Math.max(R + 7, 21) : R + 1, R, zone ? zone.cx * 0.3 : 0, RZ - 3, grid));
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(950, 64), groundMaterial(K, zone ? Math.max(R + 7, 21) : R + 1, R, zone ? zone.cx * 0.3 : 0, RZ - 3, grid, { overcast: 0.7, storm: 1, mist: 0.6, night: 0.4, dusk: 0.3, morning: 0, noon: 0 }[level.time] ?? 0));
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   group.add(ground);
@@ -456,11 +463,12 @@ export function buildScenery(level: LevelDef, u: PieceUniforms): { group: THREE.
 
   // 倒塌方向划线区
   if (zone) {
-    const tex = stripeTexture('rgba(244,192,33,0.0)', 'rgba(244,192,33,0.55)', 128);
+    const tex = stripeTexture('rgba(236,168,14,0.0)', 'rgba(236,168,14,1.0)', 128);
     tex.repeat.set((zone.hx * 2) / 3, (zone.hz * 2) / 3);
-    const pl = new THREE.Mesh(new THREE.PlaneGeometry(zone.hx * 2, zone.hz * 2), new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.4, depthWrite: false, toneMapped: false }));
+    const pl = new THREE.Mesh(new THREE.PlaneGeometry(zone.hx * 2, zone.hz * 2), low ? new THREE.MeshLambertMaterial({ map: tex, transparent: true, opacity: 0.5, depthWrite: false }) : new THREE.MeshStandardMaterial({ map: tex, transparent: true, opacity: 0.5, depthWrite: false, roughness: 0.85 }));
     pl.rotation.x = -Math.PI / 2;
     pl.position.set(zone.cx, 0.04, zone.cz);
+    pl.receiveShadow = true;
     group.add(pl);
     const edge = propMat(0xe0a818, { rough: 0.8 });
     for (const [w, d, x, zz] of [[zone.hx * 2, 0.22, 0, zone.hz], [zone.hx * 2, 0.22, 0, -zone.hz], [0.22, zone.hz * 2, zone.hx, 0], [0.22, zone.hz * 2, -zone.hx, 0]]) {

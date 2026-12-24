@@ -1,7 +1,7 @@
 import { v3 } from '../core/math';
 import { Blueprint } from '../sim/blueprint';
 import type { Built } from './buildings';
-import { block, grow, gusset, polar, shell, yaw } from './parts';
+import { block, grow, lean, gusset, polar, shell, yaw } from './parts';
 import { lattice } from './skyline';
 
 const TAU = Math.PI * 2;
@@ -88,10 +88,11 @@ export function tvTower(): Built {
   for (let i = 0; i < 12; i++) { const a = (TAU * i) / 12; bp.decor.push({ kind: 'rail', member: fl[2], x: Math.cos(a) * 4.2, y: H + 7.2, z: Math.sin(a) * 4.2, ry: Math.PI / 2 - a, sx: 2.2 }); if (i % 3 === 0) bp.decor.push({ kind: 'dish', member: fl[2], x: Math.cos(a) * 3, y: H + 7.2, z: Math.sin(a) * 3, ry: -a, sx: 1.6, sy: 1.6, sz: 1.6 }); }
   S.forEach((ring, k) => { if (k > 1) bp.decor.push({ kind: 'ladder', member: ring[7], x: polar(R((k + 0.5) * 2) + 0.2, (TAU * 7.5) / N, 0).x, y: k * 2, z: polar(R((k + 0.5) * 2) + 0.2, (TAU * 7.5) / N, 0).z, ry: Math.PI / 2 - (TAU * 7.5) / N, sy: 2 }); });
   grow(bp, 2.2);
+  lean(bp, 0.03);
   block(bp, { x: -26, z: 5, w: 12, d: 16, floors: 4, h: 3.2, mat: 'panel', tint: 0xcfd3d0, group: 'studio' });
   block(bp, { x: -6, z: -28, w: 18, d: 8, floors: 4, h: 3, mat: 'brick', tint: 0xc08e6c, group: 'homes' });
   const key = S[0].filter((_, i) => Math.cos((TAU * (i + 0.5)) / N) > -0.15);
-  return { bp, key, minor: glass.slice(0, 4), targets: { 'shaft-foot': 0.24, 'shaft-seam': 0.2, 'shaft-hoop': 0.2, podfoot: 0.25, pod: 0.3, glass: 0.2, mast: 0.25 } };
+  return { bp, key, minor: glass.slice(0, 4), targets: { 'shaft-foot': 0.24, 'shaft-seam': 0.12, 'shaft-hoop': 0.12, podfoot: 0.25, pod: 0.3, glass: 0.2, mast: 0.25 } };
 }
 
 /** 斜拉桥：一座门形索塔，两侧各四对拉索吊着桥面 */

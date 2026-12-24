@@ -67,6 +67,45 @@ const MAKE: Record<DecorKind, { f: (k: Kit) => void; rough: number; metal: numbe
   rail: { rough: 0.55, metal: 0.3, f: (k) => { const b = C(0xb98f2a); for (const y of [0.5, 1.0]) k.bar(V(-0.5, y, 0), V(0.5, y, 0), 0.022, b, 6); k.bar(V(-0.5, 0, 0), V(-0.5, 1.02, 0), 0.024, b, 6).box(1, 0.1, 0.012, b, 0, 0.06, 0); } },
   duct: { rough: 0.35, metal: 0.7, f: (k) => { k.rbox(1, 0.42, 0.42, 0.02, C(0xa9afb3), 0, 0.42, 0); for (const x of [-0.48, 0, 0.48]) k.box(0.03, 0.47, 0.47, C(0x8f9599), x, 0.42, 0); for (const x of [-0.35, 0.35]) k.box(0.04, 0.22, 0.4, C(0x55585a), x, 0.11, 0); } },
   flange: { rough: 0.5, metal: 0.5, f: (k) => { k.cyl(0.5, 0.5, 0.12, 'y', C(0x8a8e90), 0, 0, 0, 20); for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2; k.cyl(0.03, 0.03, 0.2, 'y', C(0x5a5d5f), Math.cos(a) * 0.42, 0, Math.sin(a) * 0.42, 6); } } },
+  // ── 塔吊 ──
+  pad: { rough: 0.95, metal: 0, f: (k) => {
+    k.rbox(6.4, 0.5, 6.4, 0.05, C(0xa7a298), 0, -0.13, 0);
+    for (const x of [-0.86, 0.86]) for (const z of [-0.86, 0.86]) { k.box(0.62, 0.05, 0.62, C(0x5b4a3c), x, 0.14, z); for (const a of [-0.24, 0.24]) for (const b of [-0.24, 0.24]) k.cyl(0.028, 0.028, 0.16, 'y', C(0x3d3a37), x + a, 0.2, z + b, 6); }
+  } },
+  climb: { rough: 0.6, metal: 0.3, f: (k) => {
+    const y = C(0xc98f18), g = C(0x7d8286), R = 1.32, H = 5.3;
+    for (const x of [-R, R]) for (const z of [-R, R]) k.box(0.13, H, 0.13, y, x, H / 2, z);
+    for (const h of [0.1, 1.8, 3.5, H - 0.1]) for (const s of [-1, 1]) k.box(2 * R, 0.1, 0.1, y, 0, h, s * R).box(0.1, 0.1, 2 * R, y, s * R, h, 0);
+    for (let i = 0; i < 3; i++) for (const s of [-1, 1]) { const a = 0.1 + i * 1.7, f = i % 2 ? 1 : -1; k.bar(V(-R * f, a, s * R), V(R * f, a + 1.7, s * R), 0.04, y, 6); if (s > 0) k.bar(V(s * R, a, -R * f), V(s * R, a + 1.7, R * f), 0.04, y, 6); }
+    // 引进标准节的一侧敞开，顶升油缸在对面
+    k.cyl(0.11, 0.11, 1.9, 'y', g, R + 0.2, 2.2, 0, 14).cyl(0.06, 0.06, 1.1, 'y', C(0xc9cdd0), R + 0.2, 0.8, 0, 12).box(0.16, 0.16, 1.4, y, R + 0.2, 0.3, 0);
+    for (const h of [0.12, 3.52]) for (const [x, z, w, d] of [[0, 1, 2 * R + 1.5, 0.65], [0, -1, 2 * R + 1.5, 0.65], [1, 0, 0.65, 2 * R], [-1, 0, 0.65, 2 * R]] as const) {
+      const cx = x * (R + 0.42), cz = z * (R + 0.42), E = R + 0.74;
+      k.box(w, 0.035, d, g, cx, h, cz);
+      for (const q of [0.55, 1.1]) k.box(z ? 2 * E : 0.035, 0.035, z ? 0.035 : 2 * E, y, x * E, h + q, z * E);
+      for (let i = 0; i <= 4; i++) k.box(0.035, 1.1, 0.035, y, z ? -E + (i * E) / 2 : x * E, h + 0.55, z ? z * E : -E + (i * E) / 2);
+    }
+  } },
+  beacon: { rough: 0.35, metal: 0.1, f: (k) => { k.bar(V(0, 0, 0), V(0, 1.5, 0), 0.02, C(0x6d7276), 6).lathe([[0.0, 0.26], [0.07, 0.22], [0.09, 0.05], [0.09, 0]], 'y', C(0xc8281c), 0, 1.5, 0, 14).bar(V(0, 1.1, 0), V(0.45, 1.1, 0), 0.014, C(0x6d7276), 5).cyl(0.012, 0.012, 0.25, 'y', C(0x6d7276), 0.45, 1.2, 0, 5); for (let i = 0; i < 3; i++) { const a = (i / 3) * Math.PI * 2; k.put(new THREE.SphereGeometry(0.045, 8, 6), C(0x2a2c2e), 0.45 + Math.cos(a) * 0.13, 1.33, Math.sin(a) * 0.13); } } },
+  cabglass: { rough: 0.06, metal: 0.85, f: (k) => { const g = C(0x26343c); k.box(0.02, 1.95, 1.22, g, 0.655, 0.0, 0).box(1.2, 1.18, 0.02, g, 0, 0.4, 0.655).box(1.2, 1.18, 0.02, g, 0, 0.4, -0.655); } },
+  winch: { rough: 0.55, metal: 0.4, f: (k) => {
+    const b = C(0x3f6f94), s = C(0x55595c);
+    k.box(2.3, 0.14, 1.3, s, 0, 0.07, 0).cyl(0.34, 0.34, 0.95, 'z', C(0x6b5a48), -0.35, 0.56, 0, 24);
+    for (const z of [-0.5, 0.5]) k.cyl(0.47, 0.47, 0.05, 'z', b, -0.35, 0.56, z, 24);
+    for (let i = 0; i < 16; i++) k.put(new THREE.TorusGeometry(0.352, 0.016, 5, 24), C(0x2d2c2a), -0.35, 0.56, -0.42 + i * 0.056);
+    k.rbox(0.62, 0.72, 0.4, 0.05, b, -0.3, 0.5, 0.74).cyl(0.23, 0.23, 0.85, 'x', b, 0.55, 0.45, 0.7, 20).cyl(0.17, 0.17, 0.24, 'x', s, 0.02, 0.45, 0.7, 16);
+    for (let i = 0; i < 12; i++) { const a = (i / 12) * Math.PI * 2; k.box(0.7, 0.02, 0.05, b, 0.55, 0.45 + Math.sin(a) * 0.24, 0.7 + Math.cos(a) * 0.24, -a, 0, 0); }
+  } },
+  ebox: { rough: 0.6, metal: 0.15, f: (k) => { k.rbox(0.9, 1.5, 0.55, 0.03, C(0xb9bdb6), 0, 0.8, 0.3); for (const x of [-0.22, 0.22]) k.box(0.4, 1.32, 0.02, C(0xa9ada6), x, 0.8, 0.585).box(0.03, 0.14, 0.03, C(0x3a3d40), x * 0.2, 0.85, 0.6); for (let i = 0; i < 6; i++) k.box(0.3, 0.02, 0.02, C(0x6b6f6a), 0.22, 0.3 + i * 0.05, 0.6); } },
+  trolley: { rough: 0.55, metal: 0.4, f: (k) => {
+    const f = C(0xb84a22), s = C(0x3e4245);
+    for (const z of [-0.75, 0.75]) { k.box(1.9, 0.14, 0.1, f, 0, -0.14, z); for (const x of [-0.75, 0.75]) k.cyl(0.13, 0.13, 0.08, 'z', s, x, 0.1, z * 0.96, 16).box(0.1, 0.3, 0.04, f, x, -0.02, z * 1.06); }
+    for (const x of [-0.85, 0.85]) k.box(0.1, 0.12, 1.5, f, x, -0.2, 0);
+    for (const x of [-0.22, 0.22]) k.cyl(0.21, 0.21, 0.14, 'z', s, x, -0.3, 0, 20);
+    k.box(0.9, 0.05, 0.35, f, 0, -0.2, 0.2).box(0.9, 0.05, 0.35, f, 0, -0.2, -0.2);
+    // 检修吊篮
+    k.box(0.7, 0.04, 0.6, C(0x7d8286), 0.55, -0.95, 1.15); for (const [x, z] of [[0.2, 0.86], [0.9, 0.86], [0.2, 1.44], [0.9, 1.44]]) k.bar(V(x, -0.95, z), V(x, -0.05, z), 0.018, f, 5); k.loop([[0.2, -0.45, 0.86], [0.9, -0.45, 0.86], [0.9, -0.45, 1.44], [0.2, -0.45, 1.44]], 0.016, f, 5);
+  } },
   frame: { rough: 0.6, metal: 0.05, f: (k) => { const w = C(0x6d4b30); for (const x of [-0.5, 0.5]) k.box(0.06, 1, 0.09, w, x * 0.94, 0.5, 0); for (const y of [0.03, 0.97]) k.box(1, 0.06, 0.09, w, 0, y, 0); k.box(0.045, 0.94, 0.07, w, 0, 0.5, 0).box(0.94, 0.03, 0.05, w, 0, 0.66, 0); } },
 };
 
@@ -113,6 +152,7 @@ export class DecorRenderer {
       const x: Inst = { b, i: b.n++, local: s.local, on: false, fallen: null };
       b.mesh.setMatrixAt(x.i, ZERO);
       b.mesh.setColorAt(x.i, c.setHex(s.tint ?? 0xffffff));
+      if (s.piece < 0) { b.mesh.setMatrixAt(x.i, s.local); continue; } // 固定在地上的
       const l = this.byPiece.get(s.piece);
       if (l) l.push(x); else this.byPiece.set(s.piece, [x]);
     }
@@ -168,7 +208,10 @@ export class DecorRenderer {
 
 /** 关卡里手工指定的挂件：世界坐标 → 挂到构件自身坐标 */
 export function placedDecor(sim: Simulation, defs: readonly DecorDef[]): DecorSpot[] {
-  return defs.map((d) => {
+  // 长爬梯按一米一段铺开，踏棍间距才对
+  const all = defs.flatMap((d) => { const n = d.kind === 'ladder' ? Math.max(1, Math.round(d.sy ?? 1)) : 1; return n < 2 ? [d] : Array.from({ length: n }, (_, i) => ({ ...d, y: d.y + (i * d.sy!) / n, sy: d.sy! / n })); });
+  return all.map((d) => {
+    if (d.member < 0) return { kind: d.kind, piece: -1, local: new THREE.Matrix4().makeTranslation(d.x, d.y, d.z), tint: d.tint };
     const pc = sim.members[d.member].piece, p = sim.piecePos(pc), q = sim.pieceRot(pc);
     const inv = new THREE.Matrix4().compose(V(p.x, p.y, p.z), new THREE.Quaternion(q.x, q.y, q.z, q.w), V(1, 1, 1)).invert();
     const w = new THREE.Matrix4().compose(V(d.x, d.y, d.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(d.rx ?? 0, d.ry ?? 0, d.rz ?? 0, 'YXZ')), V(d.sx ?? 1, d.sy ?? 1, d.sz ?? 1));

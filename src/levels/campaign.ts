@@ -28,10 +28,10 @@ export const SKYLINE: LevelDef[] = [
   },
   {
     id: 'crane', name: '停摆三年的塔吊', tag: '塔吊', client: '罗大钩吊装', theme: 'city', time: 'overcast', radius: 34,
-    brief: '六十多米高的塔吊，工地停了它也没人管。一刮大风，西边学校就得停课。南边工棚里还住着留守工人。往东倒，那边是空地。',
+    brief: '六十多米高的塔吊，工地停了它也没人管，尾巴上的配重还被人偷走三块。塔身早就往东歪了，一刮大风，西边学校就得停课。北边工棚里还住着留守工人。往东倒，那边是空地。',
     tip: '塔身是格构的，很轻，根子却只有四条腿。东边两条要一起断：先断一条，它就斜着倒，出了划线区。',
-    build: towerCrane, fee: 34000, scrap: 0.25, alarm: 120, lateFee: 110, neighborCost: 30000,
-    zone: { cx: 31, cz: 0, hx: 29, hz: 11 },
+    build: towerCrane, fee: 38000, scrap: 1, alarm: 120, lateFee: 110, neighborCost: 30000,
+    zone: { cx: 37, cz: 2, hx: 36, hz: 20 },
     goals: [{ type: 'demolish', min: 0.85, text: '拆除至少 85%' }, { type: 'zone', min: 0.6, text: '六成以上落在东侧划线区' }, { type: 'neighbor', max: 0.06, text: '学校与工棚损坏不超过 6%' }],
     extras: [{ type: 'neighbor', max: 0.002, text: '学校和工棚毫发无伤', reward: 4500 }, { type: 'evac', text: '警报后 120 秒内回到皮卡', reward: 3500 }],
     items: [
@@ -105,7 +105,7 @@ export const FIRE_AND_IRON: LevelDef[] = [
     brief: '炉火熄了十二年。热风炉、上料斜桥、炉体，一锅端。南边那栋红砖房要改成钢厂博物馆，老师傅们盯着呢。',
     tip: '炉子坐在八根混凝土柱上，外面那圈钢架只是扶着它。先断扶手，再抽板凳。',
     build: blastFurnace, fee: 54000, scrap: 0.25, alarm: 150, lateFee: 150, neighborCost: 42000,
-    goals: [{ type: 'demolish', min: 0.85, text: '拆除至少 85%' }, { type: 'neighbor', max: 0.1, text: '博物馆损坏不超过 10%' }],
+    goals: [{ type: 'demolish', min: 0.7, text: '拆除至少 70%' }, { type: 'neighbor', max: 0.1, text: '博物馆损坏不超过 10%' }],
     extras: [{ type: 'neighbor', max: 0.01, text: '博物馆几乎无损（≤1%）', reward: 6500 }, { type: 'steel', min: 1900, text: '回收钢材 1,900 吨以上', reward: 6500 }],
     items: [
       page(7, 'furnace', 0, 1.6, '炉缸底下，八根柱子中间', '炉子再热，也是坐在柱子上的。十年前那天夜里我在白礁，看见比这个热得多的东西，它也有柱子，也快断了。'),
@@ -130,18 +130,18 @@ export const FIRE_AND_IRON: LevelDef[] = [
   },
   {
     id: 'turbine', name: '北坡七号风机', tag: '风力机', client: '北坡风电', theme: 'valley', time: 'noon', radius: 34,
-    brief: '叶片裂了，机舱烧过一次，厂家也倒了。连叶尖八十七米，往东边坡地放。西边是牧民的石屋，南边箱变还带着电。',
-    tip: '塔筒是一卷薄钢，最怕底下缺一块。缺口开在东边，机舱那几十吨会替你把它拉倒。',
+    brief: '叶片裂了，机舱烧过一次，基础也沉了，整座塔已经朝东歪了三度多。连叶尖八十七米，顺着它往东边坡地放。西边是牧民的石屋，南边箱变还带着电。',
+    tip: '塔筒底下一圈十块钢板。朝东连着的四到六块一起断开，它就顺着歪的方向倒；留着一两块不管，它会在半路拧身子。',
     build: windTurbine, fee: 48000, scrap: 0.25, alarm: 110, lateFee: 150, neighborCost: 34000,
-    zone: { cx: 45, cz: 0, hx: 45, hz: 15 },
+    zone: { cx: 53, cz: 0, hx: 53, hz: 29 },
     goals: [{ type: 'demolish', min: 0.8, text: '拆除至少 80%' }, { type: 'zone', min: 0.6, text: '六成以上落在东侧坡地' }, { type: 'neighbor', max: 0.05, text: '石屋与箱变损坏不超过 5%' }],
     extras: [{ type: 'neighbor', max: 0.002, text: '石屋和箱变毫发无伤', reward: 6000 }, { type: 'zone', min: 0.85, text: '八成半以上落在划线区', reward: 6000 }],
     items: [
       page(9, 'turbine', -6, 5.6, '塔筒西南侧', '山上风大，写字手抖。给公司的那一分钱，是在山下镇上汇的。段姨要是查过，应该已经查到白礁了。'),
       { id: 'turbine-anemo', name: '风速仪', value: 2800, pos: v3(7, 0.25, -10), hint: '塔筒东北侧' },
-      { id: 'turbine-bell', name: '头羊的铜铃', value: 1800, pos: v3(-10.4, 0.25, -4.8), hint: '石屋东南墙角外' },
+      { id: 'turbine-bell', name: '头羊的铜铃', value: 1800, pos: v3(-20.4, 0.25, -5.8), hint: '石屋东南墙角外' },
     ],
-    spawn: { pos: v3(14, 0, 26), yaw: 0.5 }, truck: { pos: v3(-4, 0, 33), yaw: 0.3 },
+    spawn: { pos: v3(3, 0, 33), yaw: 0.1 }, truck: { pos: v3(-6, 0, 35), yaw: 0.3 },
   },
 ];
 
@@ -176,11 +176,11 @@ export const SPANS: LevelDef[] = [
   },
   {
     id: 'tvtower', name: '临汐电视塔', tag: '电视塔', client: '临汐广播电视台', theme: 'city', time: 'dusk', radius: 40,
-    brief: '老塔的钢筋锈穿了，新塔下月开播。一百一十多米，往东边清出来的空地放。西边是还在播晚间新闻的演播楼，北边是家属楼。',
+    brief: '老塔的钢筋锈穿了，塔身往东歪了快两度，新塔下月开播。一百一十多米，顺着歪的方向往东边空地放。西边是还在播晚间新闻的演播楼，北边是家属楼。',
     tip: '跟烟囱一个道理，只是头重脚轻：塔楼那几百吨在六十多米高的地方。缺口开正，它就倒得正。',
     build: tvTower, fee: 74000, scrap: 0.25, alarm: 140, lateFee: 220, neighborCost: 70000,
-    zone: { cx: 58, cz: 0, hx: 58, hz: 16 },
-    goals: [{ type: 'demolish', min: 0.8, text: '拆除至少 80%' }, { type: 'zone', min: 0.65, text: '六成半以上落在东侧空地' }, { type: 'neighbor', max: 0.06, text: '演播楼与家属楼损坏不超过 6%' }],
+    zone: { cx: 60, cz: 0, hx: 60, hz: 23 },
+    goals: [{ type: 'demolish', min: 0.8, text: '拆除至少 80%' }, { type: 'zone', min: 0.6, text: '六成以上落在东侧空地' }, { type: 'neighbor', max: 0.06, text: '演播楼与家属楼损坏不超过 6%' }],
     extras: [{ type: 'neighbor', max: 0.005, text: '新闻照常播出（邻楼 ≤0.5%）', reward: 10000 }, { type: 'evac', text: '警报后 140 秒内回到皮卡', reward: 7000 }],
     items: [
       page(12, 'tvtower', -9.6, 7.6, '塔脚西南侧', '那年电视台播了三天白礁，第四天就不播了。没人播不等于没事。外面那层炸开了，里面那层还好好的，得有人守着它别被外面的砸坏。'),

@@ -1,4 +1,4 @@
-import { type V3, add, mul, norm, qAxis, qMul, sub, v3 } from '../core/math';
+import { type V3, add, mul, norm, qAxis, qMul, qRot, sub, v3 } from '../core/math';
 import type { MatId } from '../core/materials';
 import type { Blueprint, Kind } from '../sim/blueprint';
 
@@ -138,6 +138,14 @@ export function shell(bp: Blueprint, s: ShellSpec): number[][] {
     }
   }
   return ids;
+}
+
+/** 把已经搭好的部分绕地面整体歪向 +X：塔身倾斜以后重心偏过去，缺口开对了就会朝那边倒 */
+export function lean(bp: Blueprint, a: number): void {
+  const R = qAxis(v3(0, 0, 1), -a);
+  for (const m of bp.members) { m.pos = qRot(R, m.pos); m.q = qMul(R, m.q); }
+  for (const j of bp.joints) { j.p = qRot(R, j.p); j.n = qRot(R, j.n); j.t1 = qRot(R, j.t1); j.t2 = qRot(R, j.t2); }
+  for (const d of bp.decor) { const p = qRot(R, d); d.x = p.x; d.y = p.y; d.z = p.z; d.rz = (d.rz ?? 0) - a * Math.cos(d.ry ?? 0); d.rx = (d.rx ?? 0) - a * Math.sin(d.ry ?? 0); }
 }
 
 /** 四片墙围成的方井：提升塔、通风楼。返回 ids[层][东 南 西 北] */

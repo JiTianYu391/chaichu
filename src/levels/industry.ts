@@ -1,7 +1,7 @@
 import { type V3, v3 } from '../core/math';
 import { Blueprint } from '../sim/blueprint';
 import type { Built } from './buildings';
-import { block, grow, gusset, polar, shell, well, yaw } from './parts';
+import { block, grow, gusset, lean, polar, shell, well, yaw } from './parts';
 import { lattice } from './skyline';
 
 const TAU = Math.PI * 2;
@@ -172,7 +172,9 @@ export function coolingTower(): Built {
   return { bp, key, minor: [legs[30]], targets: { 'ground-leg': 0.36, 'leg-top': 0.36, 'shell-seam': 0.2, 'shell-hoop': 0.2 } };
 }
 
-/** 风力发电机：锥形钢塔筒、机舱、三片叶子 */
+/** 风机塔筒朝东歪的角度（弧度） */
+const LEAN = 0.06;
+/** 风力发电机：锥形钢塔筒、机舱、三片叶子。机舱烧过、基础下沉，整座塔已经朝东歪了三度多 */
 export function windTurbine(): Built {
   const bp = new Blueprint(), W = 0xe6e8e6;
   const H = 33, N = 10, R = (y: number): number => 1.65 - (y / H) * 0.75;
@@ -193,10 +195,11 @@ export function windTurbine(): Built {
   }
   bp.decor.push({ kind: 'door', member: S[0][2], x: Math.cos((TAU * 2.5) / N) * 1.7, y: 0.1, z: Math.sin((TAU * 2.5) / N) * 1.7, ry: Math.PI / 2 - (TAU * 2.5) / N, sx: 0.85 });
   grow(bp, 1.85);
-  block(bp, { x: -17, z: -10, w: 10, d: 7, floors: 1, h: 3.2, mat: 'brick', tint: 0xc08c68, group: 'farm' });
-  block(bp, { x: -11, z: 15, w: 6, d: 5, floors: 1, h: 3.2, mat: 'panel', tint: 0xcfd5d2, group: 'trafo' });
+  lean(bp, LEAN);
+  block(bp, { x: -27, z: -11, w: 10, d: 7, floors: 1, h: 3.2, mat: 'brick', tint: 0xc08c68, group: 'farm' });
+  block(bp, { x: -22, z: 17, w: 6, d: 5, floors: 1, h: 3.2, mat: 'panel', tint: 0xcfd5d2, group: 'trafo' });
   const key = S[0].filter((_, i) => Math.cos((TAU * (i + 0.5)) / N) > -0.15);
-  return { bp, key, minor: [bp.members.length - 1].filter(() => false).concat(S[13][7]), targets: { 'tower-foot': 0.3, 'tower-seam': 0.24, 'tower-hoop': 0.24, yaw: 0.25, hub: 0.25, blade: 0.3 } };
+  return { bp, key, minor: [bp.members.length - 1].filter(() => false).concat(S[13][7]), targets: { 'tower-foot': 0.36, 'tower-seam': 0.16, 'tower-hoop': 0.16, yaw: 0.25, hub: 0.25, blade: 0.3 } };
 }
 
 /** 粮仓：四座混凝土筒仓连成一排，顶上一条输送廊 */

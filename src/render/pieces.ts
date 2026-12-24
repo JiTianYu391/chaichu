@@ -4,10 +4,11 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { MATERIALS, type MatId } from '../core/materials';
 import { type Q4, Rng, type V3 } from '../core/math';
 import type { Quality } from '../save/schema';
+import { TRUSS_SKINS } from '../sim/blueprint';
 import type { Piece } from '../sim/simulation';
 import { TEX, TEX_GLSL } from './assets';
 import type { DecorRenderer } from './decor';
-import { latticeGeometry } from './models';
+import { isShaped, shapedGeometry, unitTruss } from './truss';
 
 const MAT_INDEX: Record<MatId, number> = { brick: 0, concrete: 1, steel: 2, wood: 3, glass: 4, tile: 5, panel: 6 };
 /** 贴图之外的表面样式；9 = 断口 */
@@ -34,9 +35,9 @@ const VERT_BODY = /* glsl */ `
   vec3 an = abs(normal), T = vec3(1,0,0), B = vec3(0,1,0);
   if (an.x > an.y && an.x > an.z) T = vec3(0,0,1);
   else if (an.y > an.z) B = vec3(0,0,1);
-  if (iRest.w > 0.5) { vec3 t = T; T = B; B = t; }
+  if (iRest.w > 0.5 && iRest.w < 1.5) { vec3 t = T; T = B; B = t; }
   vL = position * iSc; vNo = normal; vData = iData;
-  vUvL = vec2(dot(vL, T), dot(vL, B)); vEx = vec2(dot(iSc, T), dot(iSc, B)) * 0.5;
+  vUvL = vec2(dot(vL, T), dot(vL, B)); vEx = iRest.w > 1.5 ? vec2(0.05) : vec2(dot(iSc, T), dot(iSc, B)) * 0.5; // 2：按真实尺寸建的模型，没有“板边”可言
   vTx = vUvL + vec2(dot(iRest.xyz, T), dot(iRest.xyz, B));
   vec3 Tw = normalize(im * (T / max(iSc, 1e-4))), Bw = normalize(im * (B / max(iSc, 1e-4))), Nw = normalize(im * (normal / max(iSc, 1e-4)));
   vec3 wp = (instanceMatrix * vec4(position, 1.0)).xyz;
@@ -99,11 +100,14 @@ void glass(vec2 q, vec2 half_, vec3 V, float r, vec3 tint, float refl){
 #if QUAL == 0
   gCol = tint * (0.07 + 0.13 * r) + vec3(0.42, 0.55, 0.66) * f * (0.45 + 0.5 * clamp(V.y * 0.8 + 0.3, 0.0, 1.0)); // 没有环境反射：每格深浅不一，越往上越亮
 #else
-  gCol = mix(c * 0.8, vec3(0.75, 0.82, 0.86), f);
+  // 平视的玻璃照出的不是天，是街对面的楼：反射方向低于天际线的部分压暗
+  float az = V.x / max(0.15, -V.z) * 3.2 + r * 0.06, sk = 0.02 + 0.17 * h21(vec2(floor(az * 2.0), 3.0)) + 0.05 * h21(vec2(floor(az * 5.0), 5.0));
+  float town = smoothstep(sk + 0.004, sk - 0.004, V.y + r * 0.02);
+  gCol = mix(c * 0.8, mix(vec3(0.78, 0.86, 0.92), vec3(0.30, 0.31, 0.32), town), f);
 #endif
   pMetal = f; pRough = 0.06; pEnv = 1.0;
   pEmis = c * lit * 0.9 * (1.0 - f);
-  pN = vec3((h21(vec2(r, 1.7)) - 0.5) * 0.02, (h21(vec2(r, 9.1)) - 0.5) * 0.02, 1.0);
+  pN = vec3((h21(vec2(r, 1.7)) - 0.5) * 0.035 + 0.012 * q.x, (h21(vec2(r, 9.1)) - 0.5) * 0.035 + 0.012 * q.y, 1.0);
 }
 `;
 const FRAG_BODY = /* glsl */ `
@@ -136,10 +140,12 @@ const FRAG_BODY = /* glsl */ `
     if (side) { float s = vn(vec2(tx.x * 3.1, tx.y * 0.22 + 4.0)); col *= 1.0 - 0.38 * smoothstep(0.55, 0.9, s) * smoothstep(-ex.y, ex.y, uv.y); }
     col *= 0.80 + 0.36 * big;
   } else if (mat == 2) { // 钢：油漆 + 锈
-    float r = fbm(tx * 1.7 + 5.0) + 0.35 * vn(tx * 9.0) - (skin == 10 ? 0.24 : skin == 7 ? 0.16 : 0.10) + 0.30 * dmg;
-    float k = smoothstep(0.62, 0.74, r);
+    // 锈从边角、焊缝和积水处起，顺着往下挂，不是一块块的斑
+    float rim = smoothstep(0.10, 0.0, edge), run = vn(vec2(tx.x * 13.0, tx.y * 0.9 + 3.0));
+    float r = fbm(tx * 0.7 + 5.0) * 0.55 + fbm(tx * 5.3 + 2.0) * 0.40 + 0.16 * rim + 0.22 * run * run - (skin == 10 ? 0.10 : skin == 7 ? 0.05 : 0.02) + 0.30 * dmg;
+    float k = smoothstep(0.60, 0.80, r); k *= 0.55 + 0.45 * smoothstep(0.35, 0.6, vn(tx * 23.0));
     vec3 paint = tint * mix(vec3(1.0), vec3(dot(texD(L_STEEL, tx), vec3(0.333))), 0.5); vec3 np = texN(L_STEEL, tx), nr = texN(L_RUST, tx);
-    col = mix(paint, texA(L_RUST, tx) * vec3(0.8, 0.75, 2.2), k);
+    col = mix(paint * (1.0 - 0.25 * smoothstep(0.45, 0.62, r)), texA(L_RUST, tx) * vec3(0.8, 0.75, 2.2), k);
     pN = vec3(mix(np.xy, nr.xy, k), 1.0); pRough = mix(0.42, 0.88, k); pMetal = mix(0.25, 0.1, k);
     col *= 0.85 + 0.25 * big;
   } else if (mat == 3) { // 木
@@ -298,8 +304,6 @@ function pipeGeometry(): THREE.BufferGeometry {
   return g;
 }
 
-/** 格构段：外形 1×1×1，长轴 Y */
-function latticePiece(): THREE.BufferGeometry { const g = latticeGeometry(); g.deleteAttribute('color'); return g; }
 /** 圆盘 / 圆桶：竖轴 */
 function discGeometry(): THREE.BufferGeometry {
   const g = new THREE.CylinderGeometry(0.5, 0.5, 1, 36);
@@ -382,7 +386,7 @@ class Batch {
 }
 
 /** 钢构件截面：长条形的画成工字钢或圆管，其余保持板状 */
-type Shape = 'box' | 'ibeam' | 'pipe' | 'lattice' | 'disc' | 'arc' | 'blade';
+type Shape = 'box' | 'ibeam' | 'pipe' | 'lattice' | 'disc' | 'arc' | 'blade' | 'shaped';
 function profile(pc: Piece): { shape: Shape; axis: 0 | 1 | 2 } {
   const h = [pc.half.x, pc.half.y, pc.half.z];
   const axis = (h[1] >= h[0] && h[1] >= h[2] ? 1 : h[0] >= h[2] ? 0 : 2) as 0 | 1 | 2;
@@ -391,8 +395,9 @@ function profile(pc: Piece): { shape: Shape; axis: 0 | 1 | 2 } {
   if (d && !pc.chunk && d.half.x === pc.half.x && d.half.y === pc.half.y && d.half.z === pc.half.z) {
     if (d.arc) return { shape: 'arc', axis: 1 };
     if (d.skin === 'disc') return { shape: 'disc', axis: 1 };
+    if (isShaped(d.skin)) return { shape: 'shaped', axis: d.skin === 'slew' || d.skin === 'cab' || d.skin === 'slabs' || d.skin === 'hook' ? 1 : axis };
   }
-  if (pc.skin === 'lattice' && !pc.chunk) return { shape: 'lattice', axis };
+  if (pc.skin && TRUSS_SKINS.has(pc.skin) && !pc.chunk) return { shape: 'lattice', axis };
   if (pc.skin === 'blade' && !pc.chunk) return { shape: 'blade', axis };
   if (pc.skin === 'plate' && !pc.chunk) return { shape: 'box', axis: 1 };
   const k = pc.member?.def.kind;
@@ -422,6 +427,8 @@ export class PieceRenderer {
   private pipe: Batch;
   private disc: Batch;
   private lattice: Batch;
+  /** 按真实尺寸生成的桁架与塔吊部件，同尺寸共用一批 */
+  private shaped = new Map<string, Batch>();
   private blade: Batch;
   private arc: Batch;
   private arcMat: Surface;
@@ -444,7 +451,7 @@ export class PieceRenderer {
     this.ibeam = new Batch(ibeamGeometry(), this.mat, 160, scene);
     this.pipe = new Batch(pipeGeometry(), this.mat, 64, scene);
     this.disc = new Batch(discGeometry(), this.mat, 16, scene);
-    this.lattice = new Batch(latticePiece(), this.mat, 32, scene);
+    this.lattice = new Batch(unitTruss(), this.mat, 32, scene);
     this.blade = new Batch(bladeGeometry(), this.mat, 12, scene);
     this.arcMat = pieceMaterial(this.uniforms, q, true);
     this.arc = new Batch(arcGeometry(q === 'low' ? 3 : 6), this.arcMat, 64, scene, this.depth);
@@ -456,17 +463,26 @@ export class PieceRenderer {
     scene.add(this.bars);
   }
 
+  private shapedBatch(skin: string, hx: number, hy: number, hz: number): Batch {
+    const key = [skin, ...[hx, hy, hz].map((v) => v.toFixed(2))].join();
+    let b = this.shaped.get(key);
+    if (!b) this.shaped.set(key, (b = new Batch(shapedGeometry(skin, hx, hy, hz), this.mat, 4, this.scene)));
+    return b;
+  }
+
   has(id: number): boolean { return this.slots[id] !== undefined; }
 
   add(pc: Piece, p: V3, q: Q4): void {
     if (pc.skin === 'ball' || pc.skin === 'vehicle' || pc.skin === 'item') { this.slots[pc.id] = null; return; }
     const pf = profile(pc);
-    const batch = pf.shape === 'arc' ? this.arc : pf.shape === 'disc' ? this.disc : pf.shape === 'lattice' ? this.lattice : pf.shape === 'blade' ? this.blade : pf.shape === 'ibeam' ? this.ibeam : pf.shape === 'pipe' ? this.pipe : pc.chunk ? this.chunks[pc.id % 3] : this.box;
-    const i = batch.alloc();
     let hx = pc.half.x * 2, hy = pc.half.y * 2, hz = pc.half.z * 2;
     const turn = pf.axis === 1 ? null : TURN[pf.axis];
     if (pf.axis === 0) [hx, hy] = [hy, hx];
     else if (pf.axis === 2) [hy, hz] = [hz, hy];
+    const raw = pf.shape === 'shaped';
+    const batch = raw ? this.shapedBatch(pc.member!.def.skin!, hx, hy, hz) : pf.shape === 'arc' ? this.arc : pf.shape === 'disc' ? this.disc : pf.shape === 'lattice' ? this.lattice : pf.shape === 'blade' ? this.blade : pf.shape === 'ibeam' ? this.ibeam : pf.shape === 'pipe' ? this.pipe : pc.chunk ? this.chunks[pc.id % 3] : this.box;
+    if (raw) hx = hy = hz = 1;
+    const i = batch.alloc();
     let bar = -1;
     if (pc.chunk && pc.mat === 'concrete' && Math.max(hx, hy, hz) > 0.4 && this.barUsed < this.bars.instanceMatrix.count) { bar = this.barUsed++; this.bars.count = this.barUsed; }
     this.slots[pc.id] = { batch, i, hx, hy, hz, turn, hidden: false, piece: pc, bar };
@@ -483,7 +499,7 @@ export class PieceRenderer {
     _v.set(p.x, p.y, p.z).applyQuaternion(inv);
     // 瓦片、压型板的纹路顺着坡向
     const ax = Math.abs(new THREE.Vector3(1, 0, 0).applyQuaternion(_q).y), az = Math.abs(new THREE.Vector3(0, 0, 1).applyQuaternion(_q).y);
-    batch.rest.setXYZW(i, _v.x, _v.y, _v.z, (pc.mat === 'tile' || pc.skin === 'sheet') && ax > az + 0.05 ? 1 : 0);
+    batch.rest.setXYZW(i, _v.x, _v.y, _v.z, raw ? 2 : (pc.mat === 'tile' || pc.skin === 'sheet') && ax > az + 0.05 ? 1 : 0);
     const arc = pc.member?.def.arc;
     if (pf.shape === 'arc' && arc) { batch.arc!.setXY(i, arc.r, arc.slope); batch.arc!.needsUpdate = true; batch.rest.setXYZW(i, 0, p.y, arc.u, 0); }
     batch.rest.needsUpdate = true;
@@ -537,7 +553,7 @@ export class PieceRenderer {
   }
 
   dispose(): void {
-    for (const b of [this.box, this.ibeam, this.pipe, this.disc, this.lattice, this.blade, this.arc, ...this.chunks]) b.dispose();
+    for (const b of [this.box, this.ibeam, this.pipe, this.disc, this.lattice, this.blade, this.arc, ...this.shaped.values(), ...this.chunks]) b.dispose();
     this.arcMat.dispose();
     this.depth.dispose();
     this.scene.remove(this.bars);

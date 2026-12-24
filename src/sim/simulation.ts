@@ -11,7 +11,7 @@
 import type RAPIER_NS from '@dimforge/rapier3d-compat';
 import { type Q4, Rng, type V3, add, clamp, cross, dist, dot, len, mul, norm, qConj, qMul, qRot, sub, tangents, v3 } from '../core/math';
 import { MATERIALS, type MatId, type Material } from '../core/materials';
-import { type Blueprint, type JointDef, type MemberDef, isInfill, memberMass, supportHalf } from './blueprint';
+import { type Blueprint, type JointDef, type MemberDef, TRUSS_SKINS, isInfill, memberMass, supportHalf } from './blueprint';
 import { type JointStress, LoadSystem, type LoadJoint, type LoadNode } from './loadSystem';
 
 type Rapier = typeof RAPIER_NS;
@@ -309,11 +309,11 @@ export class Simulation {
     return b;
   }
 
-  private addPiece(body: Body, mat: MatId, half: V3, lp: V3, lq: Q4, member: Member | null, group: string, chunk: boolean): Piece {
+  private addPiece(body: Body, mat: MatId, half: V3, lp: V3, lq: Q4, member: Member | null, group: string, chunk: boolean, fill = member?.def.fill ?? 1): Piece {
     const pc: Piece = {
       id: this.nextPiece++, mat, half, chunk, member, group, body, lp, lq,
       collider: null, born: this.tick, dead: -1, seed: this.rng.next(),
-      mass: 8 * half.x * half.y * half.z * MATERIALS[mat].density,
+      mass: 8 * half.x * half.y * half.z * MATERIALS[mat].density * fill,
     };
     this.pieces.push(pc);
     this.attach(pc, body, lp, lq);
@@ -1019,8 +1019,9 @@ export class Simulation {
       );
       body.lv = lv;
       this.awake++;
-      const c = this.addPiece(body, pc.mat, v3(nh[0], nh[1], nh[2]), v3(), { x: 0, y: 0, z: 0, w: 1 }, null, pc.group, !steel);
+      const c = this.addPiece(body, pc.mat, v3(nh[0], nh[1], nh[2]), v3(), { x: 0, y: 0, z: 0, w: 1 }, null, pc.group, !steel, pc.member?.def.fill);
       c.tint = pc.tint;
+      if (steel && pc.skin && TRUSS_SKINS.has(pc.skin)) c.skin = pc.skin;
     }
   }
 
@@ -1278,7 +1279,7 @@ export class Simulation {
       const d = m === host ? 0 : this.boxDist(m.piece, pos);
       if (d > R) continue;
       // 高耸结构的定向爆破靠未装药的一侧当铰链，波及要小
-      const spare = m.def.kind === 'ring' || m.def.kind === 'leg' ? 0.4 : 1;
+      const spare = m.def.kind === 'leg' ? 0.15 : m.def.kind === 'ring' ? 0.4 : m.def.fill ? 0.3 : 1; // 格构件透风，波及更小
       const fall = m === host ? 1 : 0.55 * spare * (1 - d / R);
       const dir = norm(sub(this.piecePos(m.piece), pos));
       const r = 0.45 + 0.28 * power;
@@ -2026,7 +2027,7 @@ export const plateFactor = (d: MemberDef): number => clamp((Math.min(d.half.x, d
 /** 构件抗撞能力（N）：最小截面 × 抗剪/抗拉强度 */
 function impactCap(d: MemberDef, mat: Material): number {
   const s = [d.half.x * 2, d.half.y * 2, d.half.z * 2].sort((a, b) => a - b);
-  return Math.max(20000, s[0] * s[1] * 0.5 * (mat.ft + mat.fv) * 1.1);
+  return Math.max(20000, s[0] * s[1] * 0.5 * (mat.ft + mat.fv) * 1.1 * (d.fill ?? 1));
 }
 
 function chunkCap(pc: Piece): number {

@@ -25,6 +25,8 @@ export interface MemberDef {
   skin?: string;
   /** 圆筒的一段：半径、母线斜率（dr/dy）、沿弧长的起始位置；画面按真实弧面绘制，受力与碰撞仍按平板 */
   arc?: { r: number; slope: number; u: number };
+  /** 实心率：格构件外包尺寸很大、里面是空的，重量按这个比例折算 */
+  fill?: number;
   /** 碰撞盒顶部缩短量：柱头与楼板体积重叠的部分不参与碰撞 */
   trimTop?: number;
   /** 楼板碰撞盒四边内收量：失去支座后柱子会冲切穿过，楼板落入跨内 */
@@ -57,7 +59,11 @@ export interface BoxOpts {
   tint?: number;
   skin?: string;
   arc?: { r: number; slope: number; u: number };
+  fill?: number;
 }
+
+/** 断成几截后仍按桁架画的样式 */
+export const TRUSS_SKINS: ReadonlySet<string> = new Set(['lattice', 'mast', 'jib', 'jibtip', 'head']);
 
 const isAxisAligned = (q: Q4): boolean => Math.abs(q.w) > 0.99999;
 
@@ -68,8 +74,8 @@ export function supportHalf(m: MemberDef, n: V3): number {
 }
 
 /** 外挂件种类，外形见 render/decor.ts；只影响画面 */
-export type DecorKind = 'sill' | 'cage' | 'ac' | 'awning' | 'pipe' | 'coping' | 'tank' | 'solar' | 'dish' | 'vent' | 'mullion' | 'balcony' | 'sign' | 'light' | 'cable' | 'door' | 'ladder' | 'rail' | 'duct' | 'flange' | 'frame' | 'laundry';
-/** 挂在某个构件上的装饰件，位置为世界坐标 */
+export type DecorKind = 'pad' | 'climb' | 'beacon' | 'cabglass' | 'winch' | 'ebox' | 'trolley' | 'sill' | 'cage' | 'ac' | 'awning' | 'pipe' | 'coping' | 'tank' | 'solar' | 'dish' | 'vent' | 'mullion' | 'balcony' | 'sign' | 'light' | 'cable' | 'door' | 'ladder' | 'rail' | 'duct' | 'flange' | 'frame' | 'laundry';
+/** 挂在某个构件上的装饰件，位置为世界坐标；member 为 -1 时固定在地上 */
 export interface DecorDef { kind: DecorKind; member: number; x: number; y: number; z: number; rx?: number; ry?: number; rz?: number; sx?: number; sy?: number; sz?: number; tint?: number }
 
 /** 建筑蓝图：只有数据，描述构件与连接 */
@@ -90,6 +96,7 @@ export class Blueprint {
       tint: o.tint,
       skin: o.skin,
       arc: o.arc,
+      ...(o.fill !== undefined ? { fill: o.fill } : {}),
     });
     return this.members.length - 1;
   }
@@ -208,7 +215,7 @@ function pairRule(a: MemberDef, b: MemberDef): { k: number; s: number; fill: boo
   return { k: 1, s: 1, fill: false };
 }
 
-export const memberMass = (m: MemberDef): number => 8 * m.half.x * m.half.y * m.half.z * MATERIALS[m.mat].density;
+export const memberMass = (m: MemberDef): number => 8 * m.half.x * m.half.y * m.half.z * MATERIALS[m.mat].density * (m.fill ?? 1);
 
 // ───────────────────────── 通用建筑生成 ─────────────────────────
 

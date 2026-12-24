@@ -40,7 +40,7 @@ export class App implements UiHost {
     for (const t of ['pointerdown', 'keydown']) addEventListener(t, () => this.snd.unlock(), { capture: true });
     document.addEventListener('visibilitychange', () => { if (document.hidden) { this.pause(); this.snd.suspend(true); void store.flush(); } else { this.snd.suspend(false); this.last = 0; } });
     renderer.domElement.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; this.pause(); this.toast('显卡暂时断开，正在恢复'); });
-    renderer.domElement.addEventListener('webglcontextrestored', () => { this.lost = false; dropSkyCache(); (this.play_?.view ?? this.backdrop?.v)?.sky.rebuild(); this.renderer.shadowMap.needsUpdate = true; });
+    renderer.domElement.addEventListener('webglcontextrestored', () => { this.lost = false; dropSkyCache(); (this.play_?.view ?? this.backdrop?.v)?.restore(); });
     this.menu();
     requestAnimationFrame(this.frame);
   }

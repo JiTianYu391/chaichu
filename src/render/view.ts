@@ -14,7 +14,9 @@ import { Breaker, Crane, disposeTree, label } from './props';
 import { Recorder } from './recorder';
 import { buildScenery } from './scenery';
 import { aces, propMat, setMatQuality } from './mats';
-import { CloudSky } from './sky';
+import { CloudSky, noise } from './sky';
+import { DustSim, type Solid } from './dust';
+import { OVERLAY, Post } from './post';
 
 export type ToolView = 'hammer' | 'breaker' | 'ball' | 'blast' | 'dozer' | 'spray' | 'none';
 export type CamMode = 'fp' | 'drone' | 'chase' | 'orbit';
@@ -79,6 +81,9 @@ export class View {
   private lookAt = new THREE.Vector3();
   private crackAt = 0;
   private reveal: ReturnType<typeof buildScenery>['reveal'];
+  /** 中、高画质：HDR 画面管线与流体烟尘；低画质直接画到屏幕、烟尘用贴片 */
+  private post: Post | null = null;
+  private dust: DustSim | null = null;
 
   constructor(private renderer: THREE.WebGLRenderer, readonly s: Session, readonly quality: Quality, rec?: Recorder) {
     setMatQuality(quality);
@@ -88,7 +93,8 @@ export class View {
     this.scene.add(sc.group);
     // 天空、太阳、雾、环境光都来自同一套大气计算
     const sky = (this.sky = new CloudSky(renderer, s.level.time, quality));
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    const hd = quality !== 'low';
+    renderer.toneMapping = hd ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = sky.p.exposure;
     this.scene.add(sky.mesh);
     this.scene.environment = sky.env;
@@ -100,9 +106,11 @@ export class View {
     this.scene.add(this.sun, this.sun.target);
     if (quality === 'low') this.scene.add(new THREE.HemisphereLight(sky.ambient, sky.ambient.clone().multiplyScalar(0.45), Math.PI));
     this.fog0 = 0.0016 + 0.0012 * sky.p.haze;
-    this.scene.fog = new THREE.FogExp2(aces(sky.fog, sky.p.exposure).getHex(), this.fog0);
+    if (hd) this.post = new Post(renderer, quality, { fog: sky.fog, fogK: this.fog0, sun: sky.sunColor, sunDir: sky.sun, exposure: sky.p.exposure * 1.3, night: sky.p.night });
+    else this.scene.fog = new THREE.FogExp2(aces(sky.fog, sky.p.exposure).getHex(), this.fog0);
     this.setupShadow();
     this.fx = new Effects(quality, sky.ambient, sky.sunColor, sky.sun, sky.p.exposure, clamp(Math.cbrt(s.sim.metrics.total / 250_000), 0.7, 4));
+    if (hd) this.fx.fluid = this.dust = this.makeDust(quality, sky);
     this.scene.add(this.fx.group);
     this.rec = rec ?? new Recorder(s.sim);
 
@@ -125,6 +133,8 @@ export class View {
     this.arc.visible = false;
     this.arc.frustumCulled = false;
     this.arc.renderOrder = 14;
+    for (const o of [this.outline, this.cursor, this.arc]) o.layers.set(OVERLAY);
+    this.cam.layers.enable(OVERLAY);
     this.scene.add(this.outline, this.cursor, this.arc);
 
     this.marks = new THREE.InstancedMesh(new THREE.CircleGeometry(0.11, 8), new THREE.MeshBasicMaterial({ color: 0xff5a1f, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2, side: THREE.DoubleSide }), 400);
@@ -188,8 +198,34 @@ export class View {
     this.drone.dist = clamp(Math.max(14 + s.sim.height0 * 1.5, 2.1 * (s.level.radius ?? 0)), 24, 230);
     this.drone.t.y = Math.min(s.sim.height0 * 0.42, 62);
     this.pieces.refreshData();
+    this.scene.traverse((o) => this.unlit(o));
     this.resize();
   }
+
+  /** 高动态范围画面里，不受光的标线要按曝光折算亮度 */
+  private unlit(o: THREE.Object3D): void {
+    const m = (o as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined;
+    if (this.post && m?.isMeshBasicMaterial && o.layers.isEnabled(0)) m.color.multiplyScalar(0.62 / this.sky.p.exposure);
+  }
+
+  /** 流体网格罩住主体和倒塌范围；邻楼填成实心 */
+  private makeDust(q: 'medium' | 'high', sky: CloudSky): DustSim {
+    const boxes = new Map<string, THREE.Box3>(), v = new THREE.Vector3();
+    for (const m of this.s.sim.members) {
+      const b = boxes.get(m.def.group) ?? new THREE.Box3(), { pos: p, half: h } = m.def;
+      b.expandByPoint(v.set(p.x - h.x, p.y - h.y, p.z - h.z)).expandByPoint(v.set(p.x + h.x, p.y + h.y, p.z + h.z));
+      boxes.set(m.def.group, b);
+    }
+    const main = boxes.get('main')!, c = main.getCenter(new THREE.Vector3()), size = main.getSize(new THREE.Vector3()), z = this.s.level.zone;
+    if (z) { c.x += (z.cx - c.x) * 0.45; c.z += (z.cz - c.z) * 0.45; }
+    const w = clamp(Math.max(size.x, size.z) + 2 * Math.max(16, size.y * 0.75), 52, 270);
+    const solids: Solid[] = [];
+    for (const [k, b] of boxes) if (k !== 'main') solids.push({ x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2, z: (b.min.z + b.max.z) / 2, hx: (b.max.x - b.min.x) / 2, hy: (b.max.y - b.min.y) / 2, hz: (b.max.z - b.min.z) / 2 });
+    return new DustSim(this.renderer, q, { cx: c.x, cz: c.z, w, h: Math.max(w * 0.34, size.y * 1.12) }, solids, noise!.shape.texture, sky.sun, sky.sunColor, sky.ambient);
+  }
+
+  /** 显卡断开又恢复：显存里的东西全部重算 */
+  restore(): void { this.sky.rebuild(); this.scene.environment = this.sky.env; this.dust?.restore(noise!.shape.texture); this.renderer.shadowMap.needsUpdate = true; }
 
   private setupShadow(): void {
     const l = this.sun;
@@ -260,6 +296,8 @@ export class View {
       if (!b.awake || b.mass < 1200 || b.isBall || b.isVehicle || Math.hypot(b.lv.x, b.lv.y, b.lv.z) < 2.2 || Math.random() > 0.3) continue;
       const pc = b.pieces[Math.floor(Math.random() * b.pieces.length)];
       if (pc.mat !== 'steel' && pc.mat !== 'glass') this.fx.puff(sim.piecePos(pc), pc.mat, 1.5, 1.2, 0.5);
+      // 大块下坠时拖着空气一起走，落地前就在往外挤
+      if (this.dust && b.mass > 3000) this.dust.splat(sim.piecePos(pc), clamp(Math.cbrt(b.mass / 700), 1.2, 7), { x: b.lv.x * 0.7, y: b.lv.y * 0.7, z: b.lv.z * 0.7 }, 0.05, 0, pc.mat, 0.1);
       if (b.mass > 20_000 && pc.mat !== 'glass') { const p = sim.piecePos(pc); this.fx.billow(p, pc.mat, p, 0.5, 0.5); }
     }
   }
@@ -381,6 +419,7 @@ export class View {
       [[-0.42, -0.3], [0, 0.12], [0.42, -0.3], [0.42, 0], [0, 0.42], [-0.42, 0]].forEach(([x, y], i) => (i ? s.lineTo(x, y) : s.moveTo(x, y)));
       this.trail = new THREE.InstancedMesh(new THREE.ShapeGeometry(s).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffc21a, transparent: true, opacity: 0.85, toneMapped: false, fog: false, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }), 40);
       this.trail.frustumCulled = false;
+      this.unlit(this.trail);
       this.scene.add(this.trail);
     }
     const o = new THREE.Object3D(), step = 1.8;
@@ -543,8 +582,9 @@ export class View {
       this.reveal(this.cam.position, d.t);
     }
     // 镜头拉得越远，雾越薄，否则整座楼都泡在雾里
-    const fog = this.scene.fog as THREE.FogExp2, away = this.camPos.distanceTo(this.lookAtP.set(0, Math.min(this.camPos.y, this.s.sim.height0 * 0.5), 0));
-    fog.density = this.fog0 * Math.min(1, 90 / Math.max(1, away));
+    const away = this.camPos.distanceTo(this.lookAtP.set(0, Math.min(this.camPos.y, this.s.sim.height0 * 0.5), 0));
+    const thin = this.fog0 * Math.min(1, 90 / Math.max(1, away));
+    if (this.post) this.post.look.fogK = thin * 0.42; else (this.scene.fog as THREE.FogExp2).density = thin;
     const q = this.shake.update(dt), damp = this.replay ? 0.5 : 1;
     this.cam.rotateX(q.pitch * damp);
     this.cam.rotateY(q.yaw * damp);
@@ -640,7 +680,8 @@ export class View {
     if (this.frames % 4 === 0) this.pieces.refreshData();
     if (this.pieces.moved && this.frames % SHADOW_EVERY[this.quality] === 0) { this.renderer.shadowMap.needsUpdate = true; this.pieces.moved = false; }
     if (this.sky.update(dt)) this.scene.environment = this.sky.env;
-    this.renderer.render(this.scene, this.cam);
+    this.post?.pace(dt);
+    if (this.post) this.post.render(this.scene, this.cam, this.dust, dt); else this.renderer.render(this.scene, this.cam);
   }
 
   /** 屏幕坐标（-1..1）→ 射线 */
@@ -655,6 +696,8 @@ export class View {
     this.pieces.dispose();
     this.decor.dispose();
     this.fx.dispose();
+    this.dust?.dispose();
+    this.post?.dispose();
     this.scene.remove(this.sky.mesh);
     this.sky.dispose();
     disposeTree(this.scene);

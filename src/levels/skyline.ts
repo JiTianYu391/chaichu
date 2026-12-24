@@ -1,7 +1,7 @@
 import { type V3, v3 } from '../core/math';
 import { Blueprint, type FrameIndex, buildFrame } from '../sim/blueprint';
 import type { Built } from './buildings';
-import { block, grow, gusset } from './parts';
+import { block, grow, gusset, lean } from './parts';
 
 /** 在矩形平面内加一段格构：长轴由两端点决定 */
 export function lattice(bp: Blueprint, kind: 'column' | 'beam' | 'post', a: V3, b: V3, w: number, tint: number): number { return bp.rod(kind, 'steel', a, b, w, w, { skin: 'lattice', tint }); }
@@ -38,72 +38,81 @@ export function unfinished(): Built {
   return { bp, key: [f.cols[0][1][1], f.cols[0][2][1], f.cols[0][1][2], f.cols[0][2][2]], minor: f.infill.slice(0, 5), targets: { 'column-ground': 0.34, 'column-column': 0.34, 'beam-column': 0.45 }, fixed: { 'beam-slab': 0.1 } };
 }
 
-/** 塔吊工地：四条腿的塔身、回转台、起重臂与平衡臂，旁边是刚封顶的样板楼 */
+/** 塔吊：锚固基础节、标准节塔身、爬升架、回转机构、塔帽、三角截面起重臂、平衡臂与拉杆 */
 export function towerCrane(): Built {
+  // 尺寸参照六十米臂长的塔帽式塔机：标准节 2×2×2.8 米，独立高度五十三米，起重臂五十米，平衡臂十四米
   const bp = new Blueprint();
-  const YEL = 0xd9a320, hw = 0.95, legH = 3, sec = 3.4, n = 9;
-  const legs: number[] = [];
-  const base = bp.box('slab', 'concrete', 0, legH + 0.2, 0, 2.5, 0.4, 2.5, { tint: 0xa9a59b });
+  const YEL = 0xd8a01c, GREY = 0x6d7276, W = 2, y0 = 3, SEC = 5.6, n = 9, X = W / 2 - 0.14;
+  const legs: number[] = [], mast: number[] = [];
+  bp.decor.push({ kind: 'pad', member: -1, x: 0, y: 0, z: 0 });
+  // 加强基础节：四根主弦直接锚在混凝土承台上
   for (const [x, z] of [[1, 1], [-1, 1], [-1, -1], [1, -1]]) {
-    const a = v3(x * (hw + 0.55), 0, z * (hw + 0.55)), b = v3(x * hw, legH, z * hw);
-    const id = bp.rod('leg', 'steel', a, b, 0.34, 0.34, { tint: YEL });
+    const a = v3(x * X, 0, z * X), id = bp.rod('leg', 'steel', a, v3(x * X, y0, z * X), 0.28, 0.28, { tint: YEL });
     legs.push(id);
-    bp.connect(id, -1, a, v3(0, -1, 0), 0.34, 0.34);
-    bp.connect(id, base, b, v3(0, 1, 0), 0.34, 0.34);
+    bp.connect(id, -1, a, v3(0, -1, 0), 0.28, 0.28);
   }
-  // 支腿间的斜撑
   for (let i = 0; i < 4; i++) {
-    const A = bp.members[legs[i]].pos, C = bp.members[legs[(i + 1) % 4]].pos;
-    const br = bp.rod('brace', 'steel', v3(A.x, 0.7, A.z), v3(C.x, 2.3, C.z), 0.12, 0.12, { tint: YEL });
-    gusset(bp, br, legs[i], v3(A.x, 0.7, A.z), 0.12); gusset(bp, br, legs[(i + 1) % 4], v3(C.x, 2.3, C.z), 0.12);
+    const A = bp.members[legs[i]].pos, C = bp.members[legs[(i + 1) % 4]].pos, br = bp.rod('brace', 'steel', v3(A.x, 0.45, A.z), v3(C.x, y0 - 0.3, C.z), 0.11, 0.11, { tint: YEL });
+    gusset(bp, br, legs[i], v3(A.x, 0.45, A.z), 0.12); gusset(bp, br, legs[(i + 1) % 4], v3(C.x, y0 - 0.3, C.z), 0.12);
   }
-  let prev = base, y = legH + 0.4;
-  const mast: number[] = [];
+  let y = y0;
   for (let k = 0; k < n; k++) {
-    const id = lattice(bp, 'column', v3(0, y, 0), v3(0, y + sec, 0), 1.7, YEL);
-    bp.connect(prev, id, v3(0, y, 0), v3(0, 1, 0), 1.5, 1.5, { cls: 'main:mast' });
-    mast.push(id); prev = id; y += sec;
-    bp.decor.push({ kind: 'ladder', member: id, x: 0, y: y - sec, z: -0.2, sy: sec });
+    const id = bp.rod('column', 'steel', v3(0, y, 0), v3(0, y + SEC, 0), W, W, { skin: 'mast', tint: YEL, fill: 0.075 });
+    if (k) bp.connect(mast[k - 1], id, v3(0, y, 0), v3(0, 1, 0), 1.8, 1.8, { cls: 'main:mast' });
+    else for (const l of legs) bp.connect(l, id, v3(bp.members[l].pos.x, y, bp.members[l].pos.z), v3(0, 1, 0), 0.28, 0.28, { cls: 'main:mast' });
+    bp.decor.push({ kind: 'ladder', member: id, x: 0.35, y, z: -0.55, sy: SEC });
+    mast.push(id); y += SEC;
   }
-  // 回转台、司机室、塔帽
-  const turn = bp.box('slab', 'steel', 0, y + 0.3, 0, 2.2, 0.6, 2.2, { tint: 0x6d7276 });
-  bp.connect(prev, turn, v3(0, y, 0), v3(0, 1, 0), 1.5, 1.5, { cls: 'main:mast' });
-  y += 0.6;
-  const cab = bp.box('infill', 'glass', 0.5, y - 1.5, 1.75, 1.5, 1.7, 1.2, { skin: 'curtain' });
-  bp.connect(turn, cab, v3(0.5, y - 0.65, 1.12), v3(0, 0, 1), 0.8, 0.5, { cls: 'main:cab' });
-  const cap = lattice(bp, 'post', v3(0, y, 0), v3(0, y + 4.2, 0), 0.9, YEL);
-  bp.connect(turn, cap, v3(0, y, 0), v3(0, 1, 0), 0.9, 0.9, { cls: 'main:mast' });
-  // 起重臂朝 +X，平衡臂朝 -X
-  const jy = y + 0.7, jib: number[] = [], L = 4.2;
-  let at = cap;
+  bp.decor.push({ kind: 'climb', member: mast[n - 1], x: 0, y: y - 5.5, z: 0 });
+  // 回转机构、回转塔身、塔帽
+  const turn = bp.box('slab', 'steel', 0, y + 0.85, 0, 2.2, 1.7, 2.2, { tint: GREY, skin: 'slew', fill: 0.4 });
+  bp.connect(mast[n - 1], turn, v3(0, y, 0), v3(0, 1, 0), 1.8, 1.8, { cls: 'main:mast' });
+  y += 1.7;
+  const neck = bp.rod('column', 'steel', v3(0, y, 0), v3(0, y + 2.8, 0), 1.7, 1.7, { skin: 'mast', tint: YEL, fill: 0.09 });
+  bp.connect(turn, neck, v3(0, y, 0), v3(0, 1, 0), 1.6, 1.6, { cls: 'main:mast' });
+  const cap = bp.rod('post', 'steel', v3(0, y + 2.8, 0), v3(0, y + 9.8, 0), 1.7, 1.7, { skin: 'head', tint: YEL, fill: 0.06 }), tip = v3(0, y + 9.6, 0);
+  bp.connect(neck, cap, v3(0, y + 2.8, 0), v3(0, 1, 0), 1.6, 1.6, { cls: 'main:mast' });
+  bp.decor.push({ kind: 'beacon', member: cap, x: 0, y: y + 10, z: 0 });
+  const cab = bp.box('infill', 'steel', 0.95, y + 1.25, 1.85, 1.35, 2.2, 1.35, { skin: 'cab', tint: 0xe3e0d6, fill: 0.12 });
+  bp.connect(neck, cab, v3(0.6, y + 1.2, 1.0), v3(0, 0, 1), 0.8, 1.2, { cls: 'main:cab' });
+  bp.decor.push({ kind: 'cabglass', member: cab, x: 0.95, y: y + 1.25, z: 1.85 });
+  // 起重臂朝 +X：三角形截面，小车走在两根下弦上
+  const jy = y + 2, L = 7.1, r0 = 0.95, jib: number[] = [];
+  let at = neck;
   for (let k = 0; k < 7; k++) {
-    const id = lattice(bp, 'beam', v3(0.5 + k * L, jy, 0), v3(0.5 + (k + 1) * L, jy, 0), 1.0, YEL);
-    bp.connect(at, id, v3(0.5 + k * L, jy, 0), v3(1, 0, 0), 0.9, 0.9, { cls: 'main:jib' });
+    const a = v3(r0 + k * L, jy, 0), id = bp.rod('beam', 'steel', a, v3(r0 + (k + 1) * L, jy, 0), 1.2, 1.3, { skin: k === 6 ? 'jibtip' : 'jib', tint: YEL, fill: 0.07 });
+    bp.connect(at, id, a, v3(1, 0, 0), 1.1, 1.1, { cls: 'main:jib' });
     jib.push(id); at = id;
   }
-  const cj: number[] = [];
-  at = cap;
+  // 平衡臂朝 -X：走道、起升机构、电控柜，臂尾插着配重
+  const dy = y + 1.6, D = 6.5, cj: number[] = [];
+  at = neck;
   for (let k = 0; k < 2; k++) {
-    const id = lattice(bp, 'beam', v3(-0.5 - k * 3.4, jy, 0), v3(-0.5 - (k + 1) * 3.4, jy, 0), 1.0, YEL);
-    bp.connect(at, id, v3(-0.5 - k * 3.4, jy, 0), v3(-1, 0, 0), 0.9, 0.9, { cls: 'main:jib' });
+    const x = -r0 - k * D, id = bp.rod('beam', 'steel', v3(x - D, dy, 0), v3(x, dy, 0), 0.36, 1.7, { skin: 'deck', tint: YEL, fill: 0.4 });
+    bp.connect(at, id, v3(x, dy, 0), v3(-1, 0, 0), 0.36, 1.5, { cls: 'main:jib' });
     cj.push(id); at = id;
   }
-  const cw = bp.box('tank', 'concrete', -6.4, jy - 1.0, 0, 1.5, 1.8, 1.1, { tint: 0x9f9b92 });
-  bp.connect(cj[1], cw, v3(-6.4, jy - 0.3, 0), v3(0, -1, 0), 1.0, 0.9, { cls: 'main:jib' });
-  const tip = v3(0, y + 4.1, 0);
-  for (const [id, x] of [[jib[1], 6.8], [jib[3], 15.2], [jib[5], 23.6], [cj[1], -6.4]] as const) {
-    const p = v3(x, jy + 0.45, 0), t = bp.rod('brace', 'steel', p, tip, 0.1, 0.1, { tint: 0x4a4d50 });
-    gusset(bp, t, id, p, 0.12, 'main:tie'); gusset(bp, t, cap, tip, 0.12, 'main:tie');
-  }
-  const hook = bp.box('tank', 'steel', 11, jy - 6.2, 0, 0.6, 0.9, 0.4, { tint: 0xc4702a }), rope = bp.rod('brace', 'steel', v3(11, jy - 5.75, 0), v3(11, jy - 0.4, 0), 0.06, 0.06, { tint: 0x2a2b2c });
-  gusset(bp, rope, jib[2], v3(11, jy - 0.4, 0), 0.1, 'main:tie'); gusset(bp, hook, rope, v3(11, jy - 5.75, 0), 0.1, 'main:tie');
-  grow(bp, 1.65);
+  bp.decor.push({ kind: 'winch', member: cj[1], x: -8.6, y: dy + 0.18, z: 0 }, { kind: 'ebox', member: cj[0], x: -4.6, y: dy + 0.18, z: 0 });
+  // 五块配重被人拆走三块，重心偏到了起重臂一侧：空载的塔吊本来会往配重那边倒
+  const cw = bp.box('tank', 'concrete', -13, dy - 0.95, 0, 0.9, 2.6, 1.5, { tint: 0xa19d94, skin: 'slabs' });
+  bp.connect(cj[1], cw, v3(-13, dy - 0.1, 0), v3(0, -1, 0), 0.9, 1.3, { cls: 'main:jib' });
+  // 拉杆：塔帽顶拉住起重臂两处、平衡臂尾
+  const tie = (id: number, p: V3): void => { const t = bp.rod('brace', 'steel', p, tip, 0.09, 0.09, { tint: 0x4a4d50, fill: 0.8 }); gusset(bp, t, id, p, 0.12, 'main:tie'); gusset(bp, t, cap, tip, 0.12, 'main:tie'); };
+  tie(jib[2], v3(r0 + 2.35 * L, jy + 0.6, 0)); tie(jib[5], v3(r0 + 5.3 * L, jy + 0.6, 0));
+  for (const z of [-0.8, 0.8]) tie(cj[1], v3(-10.9, dy + 0.18, z));
+  // 小车、钢丝绳、吊钩
+  const hx = r0 + 3.4 * L, top = jy - 0.95, low = jy - 10;
+  bp.decor.push({ kind: 'trolley', member: jib[3], x: hx, y: jy - 0.6, z: 0 });
+  const rope = bp.rod('brace', 'steel', v3(hx, low, 0), v3(hx, top, 0), 0.5, 0.16, { tint: 0x26282a, skin: 'ropes', fill: 0.02 });
+  const hook = bp.box('tank', 'steel', hx, low - 0.6, 0, 0.9, 1.2, 0.42, { tint: 0xc4702a, skin: 'hook', fill: 0.6 });
+  gusset(bp, rope, jib[3], v3(hx, top + 0.3, 0), 0.12, 'main:tie'); gusset(bp, hook, rope, v3(hx, low, 0), 0.12, 'main:tie');
+  lean(bp, 0.02);
   // 封顶的教学楼与南侧工棚都不能碰
   block(bp, { x: -21, z: -1, w: 11, d: 22, floors: 4, h: 3.3, mat: 'brick', tint: 0xd2a27f, group: 'school' });
   block(bp, { x: 2, z: -21, w: 16, d: 6, floors: 2, h: 3, mat: 'panel', tint: 0xe2ddd0, group: 'dorm' });
   return {
     bp, key: [legs[0], legs[3]], minor: [cab, hook],
-    targets: { 'ground-leg': 0.42, 'leg-slab': 0.3, 'brace-leg': 0.3, mast: 0.34, jib: 0.42, tie: 0.3, cab: 0.15 },
+    targets: { 'ground-leg': 0.42, 'leg-slab': 0.3, 'brace-leg': 0.3, mast: 0.15, jib: 0.22, tie: 0.22, cab: 0.15 },
   };
 }
 
