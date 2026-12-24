@@ -31,7 +31,7 @@ export function brickHouse(): Built {
   const rr = ringBeam(bp, 'z', X - t / 2, [-zi, zi], H, rb, t, 'concrete');
   // 室内轻质隔墙
   const p1 = bp.box('infill', 'panel', -0.5, 1.05, -0.9, 0.12, 2.1, 2.6);
-  const p2 = bp.box('infill', 'panel', -2.0, 1.05, 0.4, 2.0, 2.1, 0.12);
+  const p2 = bp.box('infill', 'panel', -2.3, 1.05, 0.4, 1.4, 2.1, 0.12);
   // 木搁栅
   const joists: number[] = [];
   for (const x of [-1.7, 0.3, 2.2]) joists.push(bp.box('beam', 'wood', x, H + rb / 2, 0, 0.16, 0.2, zi * 2));

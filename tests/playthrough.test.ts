@@ -68,6 +68,45 @@ describe('推土机', () => {
   });
 });
 
+describe('楼上的东西拿得到', () => {
+  for (const L of LEVELS) for (const it0 of L.items.filter((i) => i.pos.y > 2)) {
+    it(`${L.tag}：爬梯子上去拿“${it0.name}”`, () => {
+      const b = new Bot(L.id, tools());
+      const s = b.s, p = s.player, it = s.items.find((i) => i.def.id === it0.id)!;
+      // 选同一侧、离物品最近的梯子，站到梯子前面
+      const l = [...L.ladders!].sort((q, w) => Math.abs(q.x - it0.pos.x) - Math.abs(w.x - it0.pos.x))[0];
+      p.teleport({ x: l.x + l.nx * 1.5, y: 0, z: l.z + l.nz * 1.5 });
+      p.yaw = Math.atan2(l.nx, l.nz);
+      const go = { x: 0, z: -1, run: false, jump: false };
+      for (let i = 0; i < 60 * 40 && p.pos.y < l.top - 0.1; i++) s.step(go);
+      expect(p.pos.y).toBeGreaterThan(l.top - 0.15);
+      // 松手停在梯子上，不会滑下去；有玻璃就砸开
+      const y = p.pos.y;
+      b.wait(1);
+      expect(Math.abs(p.pos.y - y)).toBeLessThan(0.1);
+      const inside = (): boolean => (p.pos.x - l.x) * l.nx + (p.pos.z - l.z) * l.nz < -0.7;
+      for (let k = 0; k < 40 && !inside(); k++) {
+        // 从下往上扫一遍，敲掉还挡在面前的残片
+        for (const pitch of [-1.35, -1.2, -1, -0.8, -0.5, -0.1, 0.3]) {
+          p.pitch = pitch;
+          const h = s.sim.pick(p.eyePos, p.forward(), 3);
+          const kind = h?.piece.member?.def.kind;
+          if (kind === 'infill' || kind === undefined) { s.hammer(p.eyePos, p.forward(), false); b.wait(0.45); }
+        }
+        for (let i = 0; i < 40 && !inside(); i++) s.step(go);
+      }
+      expect(inside()).toBe(true);
+      // 走到物品旁边拿走
+      for (let i = 0; i < 60 * 8 && Math.hypot(it.body.p.x - p.pos.x, it.body.p.z - p.pos.z) > 1; i++) { p.yaw = Math.atan2(p.pos.x - it.body.p.x, p.pos.z - it.body.p.z); s.step(go); }
+      const got = s.itemAt(p.eyePos, p.forward(), 2.6);
+      expect(got?.def.id).toBe(it0.id);
+      expect(p.pos.y).toBeGreaterThan(it0.pos.y - 1);
+      expect(s.sim.metrics.demolished).toBeLessThan(0.1);
+      s.dispose();
+    });
+  }
+});
+
 describe('永远不会卡死', () => {
   it('没钱没装备，只用大锤重做第一单也能赚钱', () => {
     const b = new Bot('house', tools());

@@ -17,6 +17,14 @@ function tracks(g: THREE.Group, x: number, len: number, h: number, w: number): v
   }
 }
 
+/** 铝合金梯子，原点在脚下，踏面朝 +Z */
+export function ladderModel(h: number): THREE.Group {
+  const g = new THREE.Group();
+  for (const x of [-0.24, 0.24]) g.add(box(0.06, h, 0.05, 0xe0a52a, x, h / 2, 0));
+  for (let y = 0.3; y < h - 0.1; y += 0.32) g.add(box(0.44, 0.045, 0.045, 0xc9ced2, 0, y, 0));
+  return g;
+}
+
 /** 公司皮卡，车头朝 -Z */
 export function pickup(): THREE.Group {
   const g = new THREE.Group();

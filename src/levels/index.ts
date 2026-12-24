@@ -17,6 +17,8 @@ export interface ItemDef { id: string; name: string; value: number; pos: V3; clu
 
 export interface Zone { cx: number; cz: number; hx: number; hz: number }
 
+export interface Ladder { x: number; z: number; nx: number; nz: number; top: number }
+
 export interface LevelDef {
   id: string;
   name: string;
@@ -36,6 +38,8 @@ export interface LevelDef {
   extras: Goal[];
   zone?: Zone;
   items: ItemDef[];
+  /** 靠在外墙上的梯子：底部位置、朝外的水平法线、能爬到的高度 */
+  ladders?: Ladder[];
   spawn: { pos: V3; yaw: number };
   truck: { pos: V3; yaw: number };
   /** 布景主题 */
@@ -72,9 +76,10 @@ export const LEVELS: LevelDef[] = [
     ],
     items: [
       { id: 'garage-log', name: '值班日志', value: 150, pos: v3(-6.6, 0.25, -4), clue: true, hint: '一层西北角的岗亭位置' },
-      { id: 'garage-coil', name: '一捆铜线', value: 260, pos: v3(6.6, 3.3, -3.8), hint: '二层东北角' },
+      { id: 'garage-coil', name: '一捆铜线', value: 260, pos: v3(6.6, 3.3, -3.8), hint: '二层东北角，北侧有梯子，砸开护栏进去' },
       { id: 'garage-plate', name: '限量车牌', value: 180, pos: v3(0, 0.25, -4.2), hint: '一层北侧中跨' },
     ],
+    ladders: [{ x: 5.2, z: -5.42, nx: 0, nz: -1, top: 3.2 }],
     spawn: { pos: v3(2, 0, 15), yaw: 0.1 }, truck: { pos: v3(11.5, 0, 12.5), yaw: 0.5 },
   },
   {
@@ -91,10 +96,11 @@ export const LEVELS: LevelDef[] = [
       { type: 'neighbor', max: 0.01, text: '邻楼几乎无损（≤1%）', reward: 800 },
     ],
     items: [
-      { id: 'office-ledger', name: '撕掉一半的账本', value: 300, pos: v3(-6.4, 3.4, -3.2), clue: true, hint: '二层西北角办公室' },
+      { id: 'office-ledger', name: '撕掉一半的账本', value: 300, pos: v3(-6.4, 3.4, -3.2), clue: true, hint: '二层西北角办公室，北墙有梯子，砸开玻璃进去' },
       { id: 'office-vase', name: '前台花瓶', value: 420, pos: v3(0, 0.25, 2.6), hint: '一层大厅' },
-      { id: 'office-server', name: '服务器硬盘', value: 380, pos: v3(5.6, 6.5, -3.2), hint: '三层东北角' },
+      { id: 'office-server', name: '服务器硬盘', value: 380, pos: v3(5.6, 6.5, -3.2), hint: '三层东北角，北墙有长梯' },
     ],
+    ladders: [{ x: -5, z: -5.05, nx: 0, nz: -1, top: 3.3 }, { x: 5, z: -5.05, nx: 0, nz: -1, top: 6.4 }],
     spawn: { pos: v3(-3, 0, 16), yaw: -0.1 }, truck: { pos: v3(-13, 0, 13), yaw: -0.6 },
   },
   {
@@ -156,8 +162,9 @@ export const LEVELS: LevelDef[] = [
     items: [
       { id: 'highrise-safe', name: '董事长保险箱', value: 2000, pos: v3(0, 0.25, -2.4), clue: true, hint: '一层核心筒两道墙之间' },
       { id: 'highrise-statue', name: '镀金貔貅', value: 1600, pos: v3(4.2, 0.25, 2.4), hint: '一层东侧大堂' },
-      { id: 'highrise-wine', name: '一箱陈酿', value: 1200, pos: v3(-4.6, 3.3, 3), hint: '二层西南角' },
+      { id: 'highrise-wine', name: '一箱陈酿', value: 1200, pos: v3(-4.6, 3.3, 3), hint: '二层西南角，南墙有梯子' },
     ],
+    ladders: [{ x: -4.2, z: 4.95, nx: 0, nz: 1, top: 3.2 }],
     spawn: { pos: v3(3, 0, 18), yaw: 0.1 }, truck: { pos: v3(-9, 0, 20), yaw: -0.4 },
   },
 ];

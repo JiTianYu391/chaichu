@@ -6,7 +6,7 @@ import type RAPIER_NS from '@dimforge/rapier3d-compat';
 import { type V3, add, clamp, cross, dist, len, mul, norm, qRot, sub, v3 } from '../core/math';
 import { ballStats, blastStats, breakerStats, dozerStats, hammerStats, type ToolId } from '../economy/tools';
 import type { RunResult } from '../economy/settle';
-import type { ItemDef, LevelDef } from '../levels';
+import type { ItemDef, Ladder, LevelDef } from '../levels';
 import { type Body, type Charge, DT, type FxEvent, type Piece, Simulation } from '../sim/simulation';
 
 export type Phase = 'plan' | 'alarm' | 'done';
@@ -29,6 +29,7 @@ export class Player {
   pitch = 0;
   vy = 0;
   grounded = true;
+  climbing = false;
   readonly eye = 1.58;
   private body: RAPIER_NS.RigidBody;
   private col: RAPIER_NS.Collider;
@@ -55,16 +56,31 @@ export class Player {
     return v3(-Math.sin(this.yaw) * c, Math.sin(this.pitch), -Math.cos(this.yaw) * c);
   }
 
-  step(inp: MoveInput): void {
+  step(inp: MoveInput, ladders: readonly Ladder[] = []): void {
     this.prev = { ...this.pos };
     const sp = inp.run ? 7 : 4.2;
     const l = Math.hypot(inp.x, inp.z);
     const k = l > 1 ? 1 / l : 1;
     const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
-    const mx = (inp.x * c + inp.z * s) * k * sp;
-    const mz = (-inp.x * s + inp.z * c) * k * sp;
-    if (this.grounded && inp.jump) this.vy = 5;
-    this.vy = Math.max(-25, this.vy - 14 * DT);
+    let mx = (inp.x * c + inp.z * s) * k * sp, mz = (-inp.x * s + inp.z * c) * k * sp;
+    const lad = ladders.find((q) => {
+      const dx = this.pos.x - q.x, dz = this.pos.z - q.z, out = dx * q.nx + dz * q.nz;
+      return Math.abs(dx * q.nz - dz * q.nx) < 0.55 && out > -0.4 && out < 0.8 && this.pos.y < q.top + 0.5;
+    });
+    const into = lad ? -(mx * lad.nx + mz * lad.nz) : 0;
+    this.climbing = !!lad && (into > 0.5 || !this.grounded);
+    if (this.climbing) {
+      // 面朝梯子前进就往上爬，后退往下，松手停住
+      this.vy = into > 0.5 ? (this.pos.y < lad!.top ? 2.8 : 0) : into < -0.5 ? -2.8 : 0;
+      if (this.vy !== 0) {
+        // 上下爬时贴住梯子，不往别处飘
+        const dx = this.pos.x - lad!.x - lad!.nx * 0.42, dz = this.pos.z - lad!.z - lad!.nz * 0.42;
+        mx = clamp(-dx * 8, -2, 2); mz = clamp(-dz * 8, -2, 2);
+      }
+    } else {
+      if (this.grounded && inp.jump) this.vy = 5;
+      this.vy = Math.max(-25, this.vy - 14 * DT);
+    }
     this.ctl.computeColliderMovement(this.col, { x: mx * DT, y: this.vy * DT, z: mz * DT });
     const m = this.ctl.computedMovement();
     this.grounded = this.ctl.computedGrounded();
@@ -107,6 +123,7 @@ export class Session {
   /** 沙盒模式：不计费、无警报 */
   readonly sandbox: boolean;
   goalReached = false;
+  laddersUp = true;
   /** 首次大规模倒塌的 tick，回放用 */
   collapseTick = -1;
   lastActive = 0;
@@ -146,7 +163,8 @@ export class Session {
     if (this.phase === 'done') return;
     if (this.driving && this.vehicle) this.drive(input);
     else {
-      this.player.step(input);
+      if (this.laddersUp && this.sim.metrics.demolished > 0.1) this.laddersUp = false; // 楼一塌，梯子跟着倒
+      this.player.step(input, this.laddersUp ? this.level.ladders : undefined);
       if (this.player.stuck > 150) { this.player.stuck = 0; this.toTruck(); this.say('被废墟卡住了，已回到皮卡旁'); }
       if (this.vehicle) this.idleVehicle();
     }

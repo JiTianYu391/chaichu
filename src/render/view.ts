@@ -7,7 +7,7 @@ import type { Quality } from '../save/schema';
 import { type Charge, DT, type FxEvent, type Piece } from '../sim/simulation';
 import { Effects } from './particles';
 import { PieceRenderer } from './pieces';
-import { Breaker, Crane, chargeModel, disposeTree, dozerModel, hammerModel, label, pickup, remoteModel, sprayModel } from './props';
+import { Breaker, Crane, chargeModel, disposeTree, dozerModel, hammerModel, label, ladderModel, pickup, remoteModel, sprayModel } from './props';
 import { Recorder } from './recorder';
 import { type Mood, buildScenery } from './scenery';
 
@@ -76,6 +76,8 @@ export class View {
   private marks: THREE.InstancedMesh;
   private markCount = 0;
   private items: THREE.Group[] = [];
+  private ladders: THREE.Group[] = [];
+  private ladderFall = 0;
   private itemTags: THREE.Sprite[] = [];
   private neighborTags: THREE.Sprite[] = [];
   private truckTag: THREE.Sprite;
@@ -123,6 +125,13 @@ export class View {
     this.marks.frustumCulled = false;
     this.scene.add(this.marks);
 
+    for (const l of s.level.ladders ?? []) {
+      const g = ladderModel(l.top + 0.8);
+      g.position.set(l.x, 0, l.z);
+      g.rotation.set(0, Math.atan2(l.nx, l.nz), 0, 'YXZ');
+      this.ladders.push(g);
+      this.scene.add(g);
+    }
     for (const i of s.items) {
       const g = itemModel(i.def.id, !!i.def.clue);
       this.items.push(g);
@@ -325,6 +334,10 @@ export class View {
       if (Math.abs(s.vehicle.speed) > 0.1) this.pieces.moved = true;
     } else if (this.dozer) this.dozer.visible = false;
 
+    if (!s.laddersUp && this.ladderFall < 1) {
+      this.ladderFall = Math.min(1, this.ladderFall + dt * 1.1);
+      for (const g of this.ladders) { g.rotation.x = this.ladderFall ** 2 * (Math.PI / 2 - 0.02); g.position.y = 0.05 * this.ladderFall; }
+    }
     s.items.forEach((i, k) => {
       const g = this.items[k], tag = this.itemTags[k];
       g.visible = tag.visible = !i.taken;
@@ -501,7 +514,7 @@ export class View {
     this.crane.group.visible = false;
     this.breaker.reset();
     for (const e of this.charges.values()) { e.g.visible = false; e.tag.visible = false; }
-    for (const t of [...this.itemTags, ...this.items]) t.visible = false;
+    for (const t of [...this.itemTags, ...this.items, ...this.ladders]) t.visible = false;
     this.seek(from);
     return true;
   }
