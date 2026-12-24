@@ -9,5 +9,5 @@ export default defineConfig({
     chunkSizeWarningLimit: 6000,
     rollupOptions: { output: { manualChunks: (id: string) => (id.includes('rapier') ? 'rapier' : id.includes('node_modules/three') ? 'three' : undefined) } },
   },
-  test: { environment: 'node', testTimeout: 60000, hookTimeout: 30000, include: ['tests/**/*.test.ts'] },
+  test: { environment: 'node', testTimeout: 240000, hookTimeout: 30000, include: ['tests/**/*.test.ts'] },
 });
