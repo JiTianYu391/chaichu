@@ -2,7 +2,7 @@ import { LEVELS } from '../levels';
 import { MAX_LEVEL, TOOL_IDS, type ToolId } from '../economy/tools';
 import type { Settlement } from '../economy/settle';
 
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 export const APP_ID = 'chaichu-demolition';
 
 export type Quality = 'low' | 'medium' | 'high';
@@ -12,7 +12,10 @@ export interface Settings {
   master: number;
   sfx: number;
   ambient: number;
-  shake: boolean;
+  /** 镜头震动强度 0..1 */
+  shake: number;
+  /** 走路时镜头起伏 */
+  bob: boolean;
   autoSlowmo: boolean;
   sensitivity: number;
 }
@@ -46,7 +49,7 @@ export interface SaveData {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  quality: 'medium', master: 0.8, sfx: 0.9, ambient: 0.5, shake: true, autoSlowmo: true, sensitivity: 1,
+  quality: 'medium', master: 0.8, sfx: 0.9, ambient: 0.5, shake: 0.7, bob: true, autoSlowmo: true, sensitivity: 1,
 };
 
 export function newSave(now = Date.now()): SaveData {
@@ -87,7 +90,13 @@ function v1to2(o: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
-const MIGRATIONS: Record<number, (o: Record<string, unknown>) => Record<string, unknown>> = { 1: v1to2 };
+/** v2 → v3：镜头震动从开关改为强度 */
+function v2to3(o: Record<string, unknown>): Record<string, unknown> {
+  const st = isObj(o.settings) ? o.settings : {};
+  return { ...o, version: 3, settings: { ...st, shake: st.shake === false ? 0 : DEFAULT_SETTINGS.shake } };
+}
+
+const MIGRATIONS: Record<number, (o: Record<string, unknown>) => Record<string, unknown>> = { 1: v1to2, 2: v2to3 };
 
 /** 把任意来源的数据升级并严格校验为当前版本；不合格则抛 SaveError */
 export function parseSave(raw: unknown): SaveData {
@@ -127,7 +136,8 @@ export function parseSave(raw: unknown): SaveData {
     settings: {
       quality: ['low', 'medium', 'high'].includes(s.quality as string) ? (s.quality as Quality) : D.quality,
       master: unit(s.master, D.master), sfx: unit(s.sfx, D.sfx), ambient: unit(s.ambient, D.ambient),
-      shake: typeof s.shake === 'boolean' ? s.shake : D.shake,
+      shake: unit(s.shake, D.shake),
+      bob: typeof s.bob === 'boolean' ? s.bob : D.bob,
       autoSlowmo: typeof s.autoSlowmo === 'boolean' ? s.autoSlowmo : D.autoSlowmo,
       sensitivity: isNum(s.sensitivity) ? Math.min(3, Math.max(0.2, s.sensitivity)) : D.sensitivity,
     },

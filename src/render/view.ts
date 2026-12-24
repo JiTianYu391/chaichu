@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { V3 } from '../core/math';
 import { clamp } from '../core/math';
+import { CameraShake } from './shake';
 import { MATERIALS } from '../core/materials';
 import type { Hit, Session } from '../game/session';
 import type { Quality } from '../save/schema';
@@ -50,7 +51,9 @@ export class View {
   /** 无人机：环绕目标点 */
   drone = { t: new THREE.Vector3(0, 4, 0), yaw: 0.6, pitch: 0.5, dist: 32 };
   stress = false;
-  shakeOn = true;
+  readonly shake = new CameraShake();
+  /** 走路时镜头起伏 */
+  bobOn = true;
   tool: ToolView = 'hammer';
   replay: { t: number; from: number; to: number; speed: number; angle: ReplayAngle; paused: boolean; ei: number } | null = null;
 
@@ -59,7 +62,6 @@ export class View {
   private moving = new Set<number>();
   private dying: { pc: Piece; t: number }[] = [];
   private deadSeen: Uint8Array = new Uint8Array(4096);
-  private trauma = 0;
   private time = 0;
   private frames = 0;
   private crane = new Crane();
@@ -216,24 +218,25 @@ export class View {
 
   private play(e: FxEvent): void {
     const d = this.camPos.distanceTo(V(e.pos));
-    const near = (r: number): number => 1 / (1 + (d / r) ** 2);
-    if (e.t === 'explosion') { this.fx.explosion(e.pos, e.power); this.trauma += (0.45 + e.power * 0.18) * near(24); }
+    const side = (): number => clamp(V(e.pos).sub(this.camPos).normalize().dot(new THREE.Vector3(1, 0, 0).applyQuaternion(this.cam.quaternion)) * 1.6, -1, 1);
+    if (e.t === 'explosion') { this.fx.explosion(e.pos, e.power); this.shake.impulse(0.55 + e.power * 0.13, d, 75, side()); }
     else if (e.t === 'break') {
       const s = clamp(e.size, 0.3, 2.6);
       this.fx.puff(e.pos, e.mat, s * 1.15, 2 + s * 2.4, 0.6 + Math.min(2, e.vel * 0.12));
       this.fx.debris(e.pos, MATERIALS[e.mat].color, 3 + s * 3, 1.8 + Math.min(4, e.vel * 0.25), 0.1 + s * 0.05);
     } else if (e.t === 'impact') {
       const k = clamp(Math.log10(Math.max(10, e.energy)) - 2.6, 0, 3.4);
-      if (k > 0.25) { this.fx.puff({ x: e.pos.x, y: Math.max(0.2, e.pos.y), z: e.pos.z }, e.pos.y < 1 ? 'ground' : e.mat, 0.7 + k * 0.7, k * 2.4, 0.7 + k * 0.6); if (k > 0.8 && e.pos.y < 3) this.fx.roll(e.pos, e.mat === 'steel' || e.mat === 'glass' ? 'ground' : e.mat, k * 0.55); this.trauma += 0.05 * k * k * near(18); }
+      if (k > 0.25) { this.fx.puff({ x: e.pos.x, y: Math.max(0.2, e.pos.y), z: e.pos.z }, e.pos.y < 1 ? 'ground' : e.mat, 0.7 + k * 0.7, k * 2.4, 0.7 + k * 0.6); if (k > 0.8 && e.pos.y < 3) this.fx.roll(e.pos, e.mat === 'steel' || e.mat === 'glass' ? 'ground' : e.mat, k * 0.55); this.shake.rumble(0.12 + k * 0.2, d, 38); if (k > 2.4) this.shake.impulse((k - 2) * 0.4, d, 45, side()); }
     } else if (e.t === 'hit') {
       const big = e.tool === 'ball';
       this.fx.puff(e.pos, e.mat, big ? 1.6 : 0.5, big ? 8 : e.tool === 'hammer' ? 3 : 1, big ? 1.4 : 0.7);
       this.fx.debris(e.pos, MATERIALS[e.mat].color, big ? 14 : e.tool === 'hammer' ? 6 : 2, big ? 4 : 2, big ? 0.16 : 0.09, e.normal);
       if (e.mat === 'steel') this.fx.sparks(e.pos, e.normal, 5);
-      if (!this.replay) this.trauma += big ? 0.35 * near(20) : e.tool === 'hammer' ? 0.16 : 0.025;
+      if (big) this.shake.impulse(0.5, d, 40, side());
+      else if (!this.replay) this.shake.tool(e.tool === 'hammer' ? 'hammer' : 'breaker');
     } else if (e.t === 'crack') {
       if (this.time - this.crackAt > 0.12) { this.crackAt = this.time; this.fx.puff(e.pos, e.mat, 0.35, 1, 0.3); }
-    } else if (e.t === 'collapse') this.trauma += clamp(e.mass / 60000, 0.05, 0.5) * near(30);
+    } else if (e.t === 'collapse') this.shake.rumble(clamp(e.mass / 90000, 0.1, 0.8), d, 70);
   }
 
   hammerSwing(): void { this.swing = 1; }
@@ -453,7 +456,7 @@ export class View {
       this.reveal(this.camPos, this.camPos);
       const mv = Math.hypot(pl.pos.x - pl.prev.x, pl.pos.z - pl.prev.z);
       if (pl.grounded && mv > 0.005) this.bob += dt * 9 * Math.min(1.5, mv / 0.07);
-      const by = Math.sin(this.bob) * 0.028;
+      const by = this.bobOn ? Math.sin(this.bob) * 0.014 : 0;
       this.camPos.set(pl.prev.x + (pl.pos.x - pl.prev.x) * a, pl.prev.y + (pl.pos.y - pl.prev.y) * a + pl.eye + by, pl.prev.z + (pl.pos.z - pl.prev.z) * a);
       this.cam.position.copy(this.camPos);
       this.cam.rotation.set(pl.pitch, pl.yaw, 0, 'YXZ');
@@ -465,7 +468,9 @@ export class View {
       const h = this.vm.hammer;
       h.rotation.set(0.25 - arcK * 1.5, 0.25 + arcK * 0.35, -0.12 + arcK * 0.15);
       h.position.set(0.25 - arcK * 0.14, -0.26 + arcK * 0.12, -0.46 - arcK * 0.08);
-      this.vmRoot.position.set(Math.cos(this.bob * 0.5) * 0.006, by * 0.25, 0);
+      const hd = this.shake.hand;
+      this.vmRoot.position.set(Math.cos(this.bob * 0.5) * 0.006, by * 0.5 + hd.y, hd.z);
+      this.vmRoot.rotation.x = hd.pitch;
     } else if (this.mode === 'chase' && s.vehicle) {
       const v = s.vehicle.body;
       const p = new THREE.Vector3(v.pp.x + (v.p.x - v.pp.x) * a, 0, v.pp.z + (v.p.z - v.pp.z) * a);
@@ -484,15 +489,10 @@ export class View {
       this.cam.lookAt(d.t);
       this.reveal(this.cam.position, d.t);
     }
-    this.trauma = Math.min(1, Math.max(0, this.trauma - dt * 1.4));
-    if (this.shakeOn && this.trauma > 0.01) {
-      const k = this.trauma * this.trauma, t = this.time * 38;
-      const far = this.mode === 'fp' && !this.replay ? 0.35 : 0.18;
-      this.cam.rotateZ(Math.sin(t * 1.1) * 0.035 * k);
-      this.cam.rotateX(Math.sin(t * 1.7 + 1) * 0.04 * k);
-      this.cam.rotateY(Math.sin(t * 1.3 + 2) * 0.04 * k);
-      this.cam.translateY(Math.sin(t) * far * 0.3 * k);
-    }
+    const q = this.shake.update(dt), damp = this.replay ? 0.5 : 1;
+    this.cam.rotateX(q.pitch * damp);
+    this.cam.rotateY(q.yaw * damp);
+    this.cam.rotateZ(q.roll * damp);
     const far = this.mode === 'fp' && !this.replay;
     const nearP = far ? 0.08 : 0.5;
     if (this.cam.near !== nearP) { this.cam.near = nearP; this.cam.updateProjectionMatrix(); }

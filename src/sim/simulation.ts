@@ -76,6 +76,16 @@ export interface Body {
   dv: number;
   /** 定向倾倒初期绕残余支承边缘转动的塑性铰 */
   hinge: { joint: RAPIER_NS.ImpulseJoint; at: V3; dir: V3; until: number; tilt0: number } | null;
+  /** 运动中的内力分析 */
+  flight: Flight | null;
+}
+
+/** 脱落结构的内力分析：在随体坐标里求解，刚度矩阵不变，只更新荷载 */
+interface Flight {
+  sys: StaticSystem;
+  /** 各构件受到的接触力（世界坐标，指数平滑） */
+  touch: Map<number, V3>;
+  next: number;
 }
 
 export interface Member {
@@ -180,7 +190,13 @@ export interface Metrics {
   bodies: number;
 }
 
+/** 塑性铰转到这个角度（弧度）后彻底撕脱 */
+const HINGE_RELEASE = 0.6;
 const MARGIN = 0.015;
+/** 接触力平滑系数：约 8 个 tick，滤掉瞬时尖峰 */
+const FLIGHT_MIX = 0.12;
+/** 残余支承的有效抗压强度折减：风化、开裂、局部承压 */
+const CRUSH = 0.4;
 
 export class Simulation {
   readonly world: RAPIER_NS.World;
@@ -275,7 +291,7 @@ export class Simulation {
       id: this.nextBody++, rb, dynamic, pieces: [], mass: 0,
       p: v3(p.x, p.y, p.z), q: { ...q }, pp: v3(p.x, p.y, p.z), pq: { ...q },
       lv: v3(), av: v3(), awake: dynamic, still: 0, supports: new Map(), dirty: false,
-      rest: null, restDone: false, isBall: false, isVehicle: false, item: null, born: this.tick, calm: false, nudges: 0, press: 0, dv: 0, hinge: null,
+      rest: null, restDone: false, isBall: false, isVehicle: false, item: null, born: this.tick, calm: false, nudges: 0, press: 0, dv: 0, hinge: null, flight: null,
     };
     this.bodies.push(b);
     return b;
@@ -382,11 +398,12 @@ export class Simulation {
 
   // ───────────── 承重 ─────────────
 
-  private buildLoad(ids: number[], supports: LoadJoint[] = []): { load: LoadSystem; jointIds: number[] } {
+  private buildLoad(ids: number[], supports: LoadJoint[] = [], local = false): { load: LoadSystem; jointIds: number[] } {
     const index = new Map<number, number>();
     const nodes: LoadNode[] = [];
     const world = ids.map((id) => {
       const m = this.members[id];
+      if (local) return { p: m.piece.lp, dq: qMul(m.piece.lq, qConj(m.def.q)) };
       const moved = m.state === 'loose';
       return { p: moved ? this.piecePos(m.piece) : m.def.pos, dq: moved ? qMul(this.pieceRot(m.piece), qConj(m.def.q)) : null };
     });
@@ -408,17 +425,27 @@ export class Simulation {
         const dq = world[i].dq;
         const m = this.members[id];
         const p = dq ? add(world[i].p, qRot(dq, sub(d.p, m.def.pos))) : d.p;
+        // 静载校准会把只受很小力的次要连接调得很弱；整体运动时受力方式变了，按构造下限取值
+        const sf = local ? Math.max(d.s, A.id === 'steel' && B.id === 'steel' ? 0.35 : 0.12) : d.s;
         joints.push({
           a: i, b: bi, p,
           n: dq ? qRot(dq, d.n) : d.n, t1: dq ? qRot(dq, d.t1) : d.t1, t2: dq ? qRot(dq, d.t2) : d.t2,
           w: d.w, h: d.h, L: d.L, k: d.k, bend: d.bend,
           E: (2 * A.E * B.E) / (A.E + B.E),
-          fc: Math.min(A.fc, B.fc) * d.s, ft: Math.min(A.ft, B.ft) * d.s, fv: Math.min(A.fv, B.fv) * d.s,
+          fc: Math.min(A.fc, B.fc) * sf, ft: Math.min(A.ft, B.ft) * sf, fv: Math.min(A.fv, B.fv) * sf,
           eff: this.jointEff(J),
         });
         jointIds.push(jid);
       }
     });
+    if (local) {
+      // 荷载自平衡，任选一点钉住即可消除刚体位移，钉点反力为零，不影响内力
+      let i = 0;
+      const c = mul(nodes.reduce((s, n) => add(s, mul(n.pos, n.mass)), v3()), 1 / nodes.reduce((s, n) => s + n.mass, 0));
+      nodes.forEach((n, k) => { if (len(sub(n.pos, c)) < len(sub(nodes[i].pos, c))) i = k; });
+      joints.push({ a: i, b: -1, p: nodes[i].pos, n: v3(0, -1, 0), t1: v3(1, 0, 0), t2: v3(0, 0, 1), w: 1, h: 1, L: 1, k: 1, bend: 1, E: 2e10, fc: 1e15, ft: 1e15, fv: 1e15, eff: 1 });
+      jointIds.push(-1);
+    }
     for (const s of supports) { joints.push(s); jointIds.push(-1); }
     return { load: new LoadSystem(nodes, joints), jointIds };
   }
@@ -478,7 +505,7 @@ export class Simulation {
     if (!load) return;
     if (sys.stiffDirty) {
       sys.stiffDirty = false;
-      sys.jointIds.forEach((jid, k) => { load.joints[k].eff = this.jointEff(this.joints[jid]); });
+      sys.jointIds.forEach((jid, k) => { if (jid >= 0) load.joints[k].eff = this.jointEff(this.joints[jid]); });
       load.refreshStiffness();
       sys.settled = false;
     }
@@ -552,23 +579,27 @@ export class Simulation {
     let max = 0;
     const util = new Float64Array(load.nj);
     const modes: JointStress['mode'][] = [];
+    const g = sys.body && !sys.body.rest ? sys.body.hinge : null;
+    const zone = g ? { at: qRot(qConj(sys.body!.q), sub(g.at, sys.body!.p)), up: v3(0, 1, 0), h: clamp((sys.body!.p.y - g.at.y) * 0.3, 1.5, 6) } : null;
     for (let k = 0; k < load.nj; k++) {
       const s = load.stress(k, this.st);
       util[k] = s.util;
       modes.push(s.mode);
-      if (s.util > max) max = s.util;
       const jid = sys.jointIds[k];
       if (jid < 0) continue;
       const J = this.joints[jid];
+      // 铰线附近本来就是压溃的塑性区，反力如何分布无从谈起，不在这里判断
+      if (zone && dot(sub(load.joints[k].p, zone.at), zone.up) < zone.h) { util[k] = 0; continue; }
       J.util = s.util;
       const a = this.members[J.def.a];
       a.util = Math.max(a.util, s.util);
       if (J.def.b >= 0) { const b = this.members[J.def.b]; b.util = Math.max(b.util, s.util); }
     }
-    this.peakUtil = max;
+    for (let k = 0; k < load.nj; k++) if (sys.jointIds[k] >= 0 && util[k] > max) max = util[k];
+    if (!sys.body) this.peakUtil = max;
     if (max <= 1 || !this.disturbed) return;
     // 结构响应远慢于起爆间隔：同一组药包响完再判断超载，毫秒差不会决定倒向
-    if (this.tick - this.lastBlast < 12) { sys.stiffDirty = true; return; }
+    if (!sys.body && this.tick - this.lastBlast < 12) { sys.stiffDirty = true; return; }
     // 只处理最危险的一小批，其余等荷载重新分配后再判断：
     // 先断的地方卸载，其他部位往往因此保住，上部得以成块下落
     const hot: number[] = [];
@@ -596,7 +627,7 @@ export class Simulation {
       } else {
         J.health -= 0.3 + 0.9 * over;
       }
-      this.fx.push({ t: 'crack', pos: J.def.p, mat: this.members[J.def.a].def.mat, util: util[k] });
+      this.fx.push({ t: 'crack', pos: sys.body ? this.piecePos(this.members[J.def.a].piece) : J.def.p, mat: this.members[J.def.a].def.mat, util: util[k] });
       if (J.health <= 0.1) { J.failed = this.tick; this.breakJoint(J); }
       sys.stiffDirty = true;
     }
@@ -613,12 +644,12 @@ export class Simulation {
 
   private markTopo(m: Member): void {
     if (m.state === 'attached') { const s = this.sysOf(m); if (s) s.topoDirty = true; }
-    else if (m.state === 'loose') { m.piece.body.dirty = true; m.piece.body.rest = null; m.piece.body.restDone = false; }
+    else if (m.state === 'loose') { m.piece.body.dirty = true; m.piece.body.rest = null; m.piece.body.restDone = false; m.piece.body.flight = null; }
   }
 
   private markStiff(m: Member): void {
     if (m.state === 'attached') { const s = this.sysOf(m); if (s) s.stiffDirty = true; }
-    else if (m.state === 'loose') { m.piece.body.rest = null; m.piece.body.restDone = false; }
+    else if (m.state === 'loose') { const b = m.piece.body; b.rest = null; b.restDone = false; if (b.flight) b.flight.sys.stiffDirty = true; }
   }
 
   private sysOf(m: Member): StaticSystem | undefined {
@@ -701,7 +732,7 @@ export class Simulation {
     for (const b of this.bodies) {
       if (!b.hinge) continue;
       const tilt = this.tiltOf(b);
-      if (tilt < 0.34 && this.tick < b.hinge.until) continue;
+      if (tilt < HINGE_RELEASE && this.tick < b.hinge.until) continue;
       this.world.removeImpulseJoint(b.hinge.joint, true);
       b.hinge = null;
     }
@@ -1274,6 +1305,7 @@ export class Simulation {
     this.sync();
     this.updateHinges();
     this.processContacts();
+    this.analyseFlight();
     this.analyseResting();
     const t3 = performance.now();
     this.perf.load += (t1 - t0 + t3 - t2 - this.perf.load) * 0.05;
@@ -1362,6 +1394,18 @@ export class Simulation {
     }
   }
 
+  /** 被上方断开的结构压着的残墙、残柱：压应力过大就逐渐压酥，直到塌掉 */
+  private crushUnder(m: Member, down: number): void {
+    const k = m.def.kind;
+    if (k !== 'ring' && k !== 'wall' && k !== 'column' && k !== 'post') return;
+    const s = [m.def.half.x * 2, m.def.half.y * 2, m.def.half.z * 2].sort((x, y) => x - y);
+    // 偏心受压，边缘应力约为平均值的两倍
+    const p = (2 * Math.abs(down)) / (s[0] * s[1] * Math.max(0.2, m.integrity) * m.mat.fc * CRUSH);
+    if (p < 1) return;
+    this.fx.push({ t: 'crack', pos: this.piecePos(m.piece), mat: m.def.mat, util: p });
+    this.hurt(m, Math.min(0.12, 0.03 * p), 'load');
+  }
+
   private overPressed(b: Body): boolean {
     const pc = b.pieces[0];
     const k = pc.member?.def.kind;
@@ -1428,6 +1472,11 @@ export class Simulation {
         // 动态块按自身实际损失的动量计，静态构件按撞来物体的动量计
         // 大块结构即使缓慢压上去，也要看接触处撑不撑得住
         const bulky = pc.body.dynamic && pc.body.pieces.length > 12 && brittle(pc);
+        if (pc.body.flight && pc.member) {
+          const t = pc.body.flight.touch.get(pc.member.id);
+          if (t) { t.x += f.x * FLIGHT_MIX; t.y += f.y * FLIGHT_MIX; t.z += f.z * FLIGHT_MIX; }
+          else pc.body.flight.touch.set(pc.member.id, mul(f, FLIGHT_MIX));
+        }
         const g = mul(f, pc.body.dynamic ? (bulky || pc.body.hinge ? 1 : fast) : shock);
         if (pc.body.dynamic) {
           if (fast <= 0 && !bulky && !pc.body.hinge) return;
@@ -1490,7 +1539,10 @@ export class Simulation {
         const g = mul(f, 0.92);
         const m = this.members[id];
         if (m.state !== 'attached' || len(g) < 200) b.supports.delete(id);
-        else b.supports.set(id, g);
+        else {
+          b.supports.set(id, g);
+          if (this.tick % 8 === id % 8) this.crushUnder(m, -g.y);
+        }
         if (this.tick % 6 === 0 && m.state === 'attached') { const s = this.sysOf(m); if (s) s.extDirty = true; }
       }
     }
@@ -1663,10 +1715,120 @@ export class Simulation {
     comps.sort((x, y) => y.length - x.length);
     const vels = comps.map(vel);
     const hinge = b.hinge, tilt = this.tiltOf(b), M = b.mass;
+    // 大块在空中折断：断口喷出一股粉尘
+    if (!imp && comps[1].reduce((s, id) => s + this.members[id].mass, 0) > 4000) {
+      const own = new Set(comps[1]);
+      const cut = comps[1].find((id) => this.members[id].joints.some((j) => { const J = this.joints[j]; return !J.alive && !own.has(J.def.a === id ? J.def.b : J.def.a); })) ?? comps[1][0];
+      const pc = this.members[cut].piece;
+      this.fx.push({ t: 'impact', pos: this.piecePos(pc), mat: pc.mat, energy: 60000 });
+    }
     comps.forEach((comp, i) => {
       const n = this.spawnBody(comp.map((id) => this.members[id].piece), vels[i].lv, vels[i].av);
       // 倾倒途中掉下零件，主体仍绕原来的铰线继续转
       if (hinge && n.mass > M * 0.6) this.setHinge(n, hinge.at, hinge.dir, tilt, hinge.until);
+    });
+  }
+
+  /**
+   * 运动中的结构也在受力：倾倒的烟囱会被自身惯性折断，下坠的楼层会被托住的一角掰开。
+   * 做法是惯性释放（inertia relief）：接触力、铰反力、重力作用在各构件上，
+   * 由合力与合力矩算出刚体加速度，再把惯性力反加回去，外荷载自平衡，
+   * 剩下的就是各连接必须传递的内力。
+   */
+  private analyseFlight(): void {
+    const list: Body[] = [];
+    for (const b of this.bodies) {
+      if (!b.dynamic || !b.awake || b.isBall || b.isVehicle || b.item || b.dirty) continue;
+      if (b.pieces.length < 4 || b.mass < 2500 || !b.pieces[0].member) { b.flight = null; continue; }
+      if (b.rest || b.still > 60) continue;
+      list.push(b);
+    }
+    list.sort((a, b) => b.mass - a.mass);
+    let budget = 70000; // 连接数 × 迭代次数
+    for (const b of list.slice(0, 6)) {
+      if (budget <= 0) break;
+      if (!b.flight) {
+        const ids = b.pieces.filter((p) => p.member).map((p) => p.member!.id);
+        const r = this.buildLoad(ids, [], true);
+        r.load.gravity = 0;
+        b.flight = { sys: { group: '', ids, load: r.load, jointIds: r.jointIds, topoDirty: false, stiffDirty: false, extDirty: true, cooldown: 0, body: b, settled: false }, touch: new Map(), next: this.tick };
+      }
+      const F = b.flight, sys = F.sys, load = sys.load!;
+      if (load.nj === 0) continue;
+      if (sys.stiffDirty) {
+        sys.stiffDirty = false;
+        sys.jointIds.forEach((jid, k) => { if (jid >= 0) load.joints[k].eff = this.jointEff(this.joints[jid]); });
+        load.refreshStiffness();
+      }
+      if (load.converged || sys.extDirty) {
+        if (this.tick < F.next) continue;
+        F.next = this.tick + 3;
+        sys.extDirty = false;
+        this.flightLoads(b);
+        load.restart();
+      }
+      const k = clamp(Math.floor(Math.min(budget, 45000) / load.nj), 6, 120);
+      budget -= k * load.nj;
+      if (load.iterate(k, 4e-3)) this.evaluate(sys);
+    }
+    for (const b of this.bodies) if (b.flight) for (const f of b.flight.touch.values()) { f.x *= 1 - FLIGHT_MIX; f.y *= 1 - FLIGHT_MIX; f.z *= 1 - FLIGHT_MIX; }
+  }
+
+  private flightLoads(b: Body): void {
+    const F = b.flight!, load = F.sys.load!, ids = F.sys.ids;
+    const inv = qConj(b.q);
+    const g = qRot(inv, v3(0, -9.81, 0)), w = qRot(inv, cp(b.rb.angvel()));
+    // 质量与惯量用同一组集中质量，保证释放后严格自平衡
+    let M = 0, c = v3();
+    load.nodes.forEach((n) => { M += n.mass; c = add(c, mul(n.pos, n.mass)); });
+    c = mul(c, 1 / M);
+    let xx = 0, yy = 0, zz = 0, xy = 0, xz = 0, yz = 0;
+    let sum = v3(), tor = v3();
+    // 接触力合计不超过数倍自重：更猛的瞬时冲击由 impactLoose 处理
+    let tot = 0;
+    for (const f of F.touch.values()) tot += len(f);
+    const lim = Math.min(1, (3 * M * 9.81) / Math.max(1, tot));
+    const ext: V3[] = [];
+    load.nodes.forEach((n, i) => {
+      const r = sub(n.pos, c), m = n.mass;
+      xx += m * (r.y * r.y + r.z * r.z); yy += m * (r.x * r.x + r.z * r.z); zz += m * (r.x * r.x + r.y * r.y);
+      xy -= m * r.x * r.y; xz -= m * r.x * r.z; yz -= m * r.y * r.z;
+      const t = F.touch.get(ids[i]);
+      const e = t ? mul(qRot(inv, t), lim) : v3();
+      ext.push(e);
+      sum = add(sum, e);
+      tor = add(tor, cross(r, e));
+    });
+    const e0 = 1e-3 * (xx + yy + zz) + 1e-6;
+    const Ii = inv3(xx + e0, yy + e0, zz + e0, xy, xz, yz);
+    const Iw = v3(xx * w.x + xy * w.y + xz * w.z, xy * w.x + yy * w.y + yz * w.z, xz * w.x + yz * w.y + zz * w.z);
+    const gyro = cross(w, Iw);
+    if (b.hinge) {
+      // 铰点加速度为零，反求铰反力
+      const rh = sub(qRot(inv, sub(b.hinge.at, b.p)), c);
+      const a = add(mul(sum, 1 / M), g), al = Ii(sub(tor, gyro));
+      const at = add(add(a, cross(al, rh)), cross(w, cross(w, rh)));
+      const col = (e: V3): V3 => add(mul(e, 1 / M), cross(Ii(cross(rh, e)), rh));
+      const R = solve3(col(v3(1, 0, 0)), col(v3(0, 1, 0)), col(v3(0, 0, 1)), mul(at, -1));
+      // 由铰线附近的底部构件按距离分担
+      const hp = add(rh, c), dir = qRot(inv, b.hinge.dir);
+      const low = load.nodes.reduce((m, n) => Math.min(m, n.pos.y), Infinity) + 1.2;
+      const near = load.nodes.map((n, i) => ({ i, w: n.pos.y > low ? 0 : Math.exp(-((dot(sub(n.pos, hp), dir) / 0.7) ** 2)) })).filter((o) => o.w > 0.02);
+      const W = near.reduce((s, o) => s + o.w, 0);
+      for (const o of near) {
+        const f = mul(R, o.w / W);
+        ext[o.i] = add(ext[o.i], f);
+        sum = add(sum, f);
+        tor = add(tor, cross(sub(load.nodes[o.i].pos, c), f));
+      }
+    }
+    const a = mul(sum, 1 / M), al = Ii(sub(tor, gyro));
+    load.nodes.forEach((n, i) => {
+      const r = sub(n.pos, c);
+      const ac = add(add(a, cross(al, r)), cross(w, cross(w, r)));
+      n.ext.x = ext[i].x - n.mass * ac.x;
+      n.ext.y = ext[i].y - n.mass * ac.y;
+      n.ext.z = ext[i].z - n.mass * ac.z;
     });
   }
 
@@ -1785,6 +1947,18 @@ export class Simulation {
 }
 
 const cp = (v: { x: number; y: number; z: number }): V3 => ({ x: v.x, y: v.y, z: v.z });
+
+/** 三列向量组成的 3×3 方程组 [a b c]·x = r */
+function solve3(a: V3, b: V3, c: V3, r: V3): V3 {
+  const D = dot(a, cross(b, c)) || 1e-12;
+  return v3(dot(r, cross(b, c)) / D, dot(a, cross(r, c)) / D, dot(a, cross(b, r)) / D);
+}
+
+/** 对称惯量矩阵求逆，返回乘法函数 */
+function inv3(xx: number, yy: number, zz: number, xy: number, xz: number, yz: number): (v: V3) => V3 {
+  const a = v3(xx, xy, xz), b = v3(xy, yy, yz), c = v3(xz, yz, zz);
+  return (v) => solve3(a, b, c, v);
+}
 
 /** 混凝土构件在持续重压下会压溃；型钢有延性，砖筒靠残余砌体当铰支，都不在此列 */
 const brittle = (pc: Piece): boolean => pc.mat === 'concrete' && pc.member !== null && pc.member.def.kind !== 'tank';

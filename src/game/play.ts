@@ -75,11 +75,13 @@ export class Play implements HudHost, InputHost {
 
   applySettings(): void {
     const st = this.host.settings();
-    this.view.shakeOn = st.shake;
+    this.view.shake.strength = st.shake;
+    this.view.bobOn = st.bob;
     if (st.quality !== this.view.quality) {
       const old = this.view;
       this.view = new View(this.renderer, this.s, st.quality, old.rec);
-      this.view.shakeOn = st.shake;
+      this.view.shake.strength = st.shake;
+      this.view.bobOn = st.bob;
       this.view.drone = old.drone;
       this.view.mode = old.mode;
       this.view.stress = old.stress;

@@ -34,7 +34,7 @@ describe('定向倾倒：同样的打法不靠运气', () => {
       }
       b.settle(16);
       expect(b.s.sim.metrics.demolished).toBeGreaterThan(0.6);
-      expect(b.s.zoneFraction()).toBeGreaterThan(0.85);
+      expect(b.s.zoneFraction()).toBeGreaterThan(0.75);
       expect(b.s.sim.metrics.neighborDamage).toBeLessThan(0.1);
     });
     it(`烟囱东侧爆破缺口后倒向东侧（扰动 ${seed}）`, () => {

@@ -111,6 +111,8 @@ export class LoadSystem {
   /** 上一次收敛所用迭代数，供性能观察 */
   lastIterations = 0;
   converged = false;
+  /** 沿 -Y 的重力；空中刚体的荷载全部写在 ext 里，设为 0 */
+  gravity = G;
 
   private f: Float64Array;
   private r: Float64Array;
@@ -450,7 +452,7 @@ export class LoadSystem {
       const nd = this.nodes[i];
       const o = i * 6;
       f[o] = nd.ext.x;
-      f[o + 1] = nd.ext.y - nd.mass * G;
+      f[o + 1] = nd.ext.y - nd.mass * this.gravity;
       f[o + 2] = nd.ext.z;
       f[o + 3] = f[o + 4] = f[o + 5] = 0;
       fn += f[o] * f[o] + f[o + 1] * f[o + 1] + f[o + 2] * f[o + 2];

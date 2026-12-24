@@ -194,13 +194,14 @@ export function dialog(title: string, body: (Node | string)[], actions: { text: 
 
 export function openSettings(u: UiHost, onClose?: () => void): void {
   const s = u.save().settings;
-  const range = (label: string, k: 'master' | 'sfx' | 'ambient' | 'sensitivity', max = 1): HTMLElement => {
-    const out = h('output', null, `${Math.round(s[k] * 100)}%`);
+  const range = (label: string, k: 'master' | 'sfx' | 'ambient' | 'sensitivity' | 'shake', max = 1): HTMLElement => {
+    const show = (v: number): string => (k === 'shake' && v === 0 ? '关' : `${Math.round(v * 100)}%`);
+    const out = h('output', null, show(s[k]));
     const r = h('input', { type: 'range', min: k === 'sensitivity' ? '0.3' : '0', max: String(max), step: '0.05', value: String(s[k]), id: `set-${k}` });
-    r.addEventListener('input', () => { out.textContent = `${Math.round(Number(r.value) * 100)}%`; u.setSettings({ [k]: Number(r.value) }); });
+    r.addEventListener('input', () => { out.textContent = show(Number(r.value)); u.setSettings({ [k]: Number(r.value) }); });
     return h('label', { class: 'set' }, h('span', null, label), r, out);
   };
-  const check = (label: string, k: 'shake' | 'autoSlowmo'): HTMLElement => { const c = h('input', { type: 'checkbox', checked: s[k], id: `set-${k}` }); c.addEventListener('change', () => u.setSettings({ [k]: c.checked })); return h('label', { class: 'set chk' }, h('span', null, label), c, h('i')); };
+  const check = (label: string, k: 'bob' | 'autoSlowmo'): HTMLElement => { const c = h('input', { type: 'checkbox', checked: s[k], id: `set-${k}` }); c.addEventListener('change', () => u.setSettings({ [k]: c.checked })); return h('label', { class: 'set chk' }, h('span', null, label), c, h('i')); };
   const Q: [Quality, string][] = [['low', '流畅'], ['medium', '均衡'], ['high', '精细']];
   const qual = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': '画质' }, Q.map(([q, t]) => { const b = h('button', { type: 'button', role: 'radio', id: `q-${q}`, 'aria-checked': String(s.quality === q), class: s.quality === q ? 'on' : '', onclick: () => { u.setSettings({ quality: q }); for (const x of qual.children) { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', String(x === b)); } } }, t); return b; }));
   const msg = h('p', { class: 'note', role: 'status' });
@@ -225,7 +226,7 @@ export function openSettings(u: UiHost, onClose?: () => void): void {
   const close = dialog('设置', [
     h('div', { class: 'set' }, h('span', null, '画质'), qual),
     range('总音量', 'master'), range('音效', 'sfx'), range('环境声', 'ambient'), range('视角灵敏度', 'sensitivity', 2.5),
-    check('镜头震动', 'shake'), check('大倒塌时自动慢动作', 'autoSlowmo'),
+    range('镜头震动', 'shake'), check('走路时镜头起伏', 'bob'), check('大倒塌时自动慢动作', 'autoSlowmo'),
     h('h3', null, '存档'),
     h('div', { class: 'row wrap' }, button('导出', () => u.exportSave(), { icon: 'folder', cls: 'small', id: 'export' }), button('导入', () => file.click(), { icon: 'refresh', cls: 'small', id: 'import' }), button('重置进度', reset, { icon: 'trash', cls: 'small danger', id: 'reset' }), file),
     msg,

@@ -196,7 +196,7 @@ export function chimney(): Built {
     bp, key: east, minor: [ids[rings - 1][3]],
     // 底圈上沿的砖缝承受全部自重与倾覆弯矩，是最先开裂的薄弱面；
     // 上部筒身有环向钢箍，基础有锚固，都更强。底圈开缺口后就沿这道缝整体倾倒
-    targets: { 'base-seam': 0.2 }, fixed: { 'ground-ring': 8, 'ring-ring': 1, hoop: 1, mono: 4 },
+    targets: { 'base-seam': 0.2 }, fixed: { 'ground-ring': 8, 'ring-ring': 0.45, hoop: 1, mono: 4 },
   };
 }
 

@@ -23,20 +23,20 @@ const keys = (): Promise<string[]> => new Promise((res) => {
 describe('存档格式', () => {
   it('导出再导入完全一致', () => {
     const a: SaveData = { ...applySettlement(newSave(1), st('a')), money: 4321, mailsRead: ['m1'] };
-    a.settings.quality = 'high'; a.settings.shake = false; a.tools.blast = 3;
+    a.settings.quality = 'high'; a.settings.shake = 0.25; a.tools.blast = 3;
     expect(importSave(exportSave(a))).toEqual(a);
   });
   it('v1 存档可以升级', () => {
     const s = parseSave({ version: 1, cash: 900, tools: ['hammer', 'ball'], levels: { house: 3 }, settings: { volume: 0.4, quality: 'low', noShake: true } });
     expect(s.version).toBe(SAVE_VERSION);
-    expect([s.money, s.tools.ball, s.tools.blast, s.levels.house.stars, s.settings.master, s.settings.shake, s.tutorialDone]).toEqual([900, 1, 0, 3, 0.4, false, true]);
+    expect([s.money, s.tools.ball, s.tools.blast, s.levels.house.stars, s.settings.master, s.settings.shake, s.tutorialDone]).toEqual([900, 1, 0, 3, 0.4, 0, true]);
   });
   it.each<[string, () => string, string]>([
     ['乱码', () => 'hello', 'format'],
     ['别的 JSON', () => '{"a":1}', 'format'],
     ['被截断', () => { const o = JSON.parse(exportSave(newSave())); o.data = o.data.slice(0, 50); return JSON.stringify(o); }, 'checksum'],
     ['改过金钱', () => exportSave({ ...newSave(), money: 1 }).replace('money\\":1', 'money\\":9'), 'checksum'],
-    ['负数金钱', () => { const data = JSON.stringify({ ...newSave(), money: -5 }); return JSON.stringify({ app: 'chaichu-demolition', version: 2, checksum: checksum(data), data }); }, 'invalid'],
+    ['负数金钱', () => { const data = JSON.stringify({ ...newSave(), money: -5 }); return JSON.stringify({ app: 'chaichu-demolition', version: SAVE_VERSION, checksum: checksum(data), data }); }, 'invalid'],
     ['更新的版本', () => { const data = JSON.stringify({ ...newSave(), version: 99 }); return JSON.stringify({ app: 'chaichu-demolition', version: 99, checksum: checksum(data), data }); }, 'newer'],
   ])('拒绝：%s', (_n, make, code) => {
     let err: unknown;
@@ -110,9 +110,9 @@ describe('IndexedDB 存储', () => {
   });
   it('重置后旧存档进入备份，设置保留', async () => {
     const { s } = await open();
-    await s.update((d) => ({ ...applySettlement(d, st('a')), settings: { ...d.settings, shake: false } }));
+    await s.update((d) => ({ ...applySettlement(d, st('a')), settings: { ...d.settings, shake: 0 } }));
     await s.reset();
-    expect([s.data.money, s.data.settings.shake]).toEqual([0, false]);
+    expect([s.data.money, s.data.settings.shake]).toEqual([0, 0]);
     s.close();
     await poke('main', null);
     expect((await open()).s.data.money).toBe(500);
