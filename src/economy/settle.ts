@@ -90,6 +90,7 @@ export function settle(L: LevelDef, r: RunResult, played: boolean, found: readon
   const late = L.alarm > 0 ? Math.max(0, r.alarmTime - L.alarm) : 0;
   add('超时罚款', -Math.min(late * L.lateFee, L.fee * 0.5), late > 0 ? `${Math.round(late)} 秒 × ¥${L.lateFee}（封顶合同款一半）` : undefined);
   add('耗材', -r.consumables, '油料、药包、台班');
+  if (!success && L.deposit) add('履约保证金', -L.deposit, '没达标，不退');
   const net = lines.reduce((s, l) => s + l.amount, 0);
   return { runId: r.runId, levelId: L.id, success, stars, lines, net, goals, repeat: played, percent: r.demolished, items: fresh.map((i) => i.id) };
 }

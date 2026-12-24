@@ -28,17 +28,27 @@ const LOOK: Record<Theme, Look> = {
 };
 
 /** 地面：场地与外围两种实拍材质按噪声边界混合，两次不同尺度取样去掉重复感 */
-function groundMaterial(k: Look, hx: number, hz: number, cx: number, front: number): THREE.Material {
+/** 城区路网：工地四周一圈街，再往外按固定街区铺开。画面（着色器）与楼、树的摆放共用同一套尺寸 */
+interface Grid { w: number; e: number; back: number; front: number }
+const BLOCK_X = 64, BLOCK_Z = 56;
+/** 到最近一条街中线的距离 [纵街, 横街]；工地范围内没有街，返回很大的数 */
+function streetDist(g: Grid, x: number, z: number): [number, number] {
+  const near = (d: number, step: number): number => (d < -step / 2 ? 1e3 : Math.abs(d - step * Math.max(0, Math.round(d / step))));
+  return [near(x > 0 ? x - g.e : g.w - x, BLOCK_X), z > (g.front + g.back) / 2 ? near(z - g.front, BLOCK_Z) : near(g.back - z, BLOCK_Z)];
+}
+
+function groundMaterial(k: Look, hx: number, hz: number, cx: number, front: number, grid: Grid | null): THREE.Material {
   const low = matQuality() === 'low';
   const m = low ? new THREE.MeshLambertMaterial() : new THREE.MeshStandardMaterial({ roughness: 1 });
   const A = layer(k.pad), B = layer(k.out);
-  m.defines = { ...m.defines, QUAL: low ? 0 : 1 };
+  m.defines = { ...m.defines, QUAL: low ? 0 : 1, ...(grid ? { GRID: 1 } : {}) };
   m.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, TEX, { uPad: { value: new THREE.Color(k.padTint) }, uOut: { value: new THREE.Color(k.outTint) }, uEx: { value: new THREE.Vector3(hx, hz, cx) } });
+    Object.assign(s.uniforms, TEX, { uPad: { value: new THREE.Color(k.padTint) }, uOut: { value: new THREE.Color(k.outTint) }, uEx: { value: new THREE.Vector3(hx, hz, cx) }, uGrid: { value: grid ? new THREE.Vector4(grid.w, grid.e, grid.back, grid.front) : new THREE.Vector4() } });
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vG; varying mat3 vTb;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvG = vec2(position.x, -position.y); vTb = mat3(viewMatrix);');
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>
-        varying vec2 vG; varying mat3 vTb; uniform vec3 uPad, uOut, uEx; ${TEX_GLSL}
+        varying vec2 vG; varying mat3 vTb; uniform vec3 uPad, uOut, uEx; uniform vec4 uGrid; ${TEX_GLSL}
+        float street(float d, float step){ return d < -step * 0.5 ? 1e3 : abs(d - step * max(0.0, floor(d / step + 0.5))); }
         vec3 gN = vec3(0.0, 0.0, 1.0); float gR = 0.95;
         float gh(vec2 p){ p = fract(p*vec2(123.34,345.45)); p += dot(p,p+34.345); return fract(p.x*p.y); }
         float gn(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(gh(i),gh(i+vec2(1,0)),f.x),mix(gh(i+vec2(0,1)),gh(i+vec2(1,1)),f.x),f.y); }
@@ -67,13 +77,32 @@ function groundMaterial(k: Look, hx: number, hz: number, cx: number, front: numb
           float worn = smoothstep(0.55, 0.75, gn(vG * 0.13 + 9.0)) * k * ${k.skyline > 30 ? '0.22' : '0.6'}; if (worn > 0.01) { lay(L_DIRT, vec3(0.32, 0.25, 0.17), c2, n2); c = mix(c, c2, worn); n = mix(n, n2, worn); }
           #endif
           c *= 0.72 + 0.5 * gn(vG * 0.045 + 1.0) + 0.12 * (gn(vG * 0.6) - 0.5);
+          #ifdef GRID
+          if (k > 0.99) {
+            float sx = street(vG.x > 0.0 ? vG.x - uGrid.y : uGrid.x - vG.x, ${BLOCK_X}.0), sz = vG.y > (uGrid.z + uGrid.w) * 0.5 ? street(vG.y - uGrid.w, ${BLOCK_Z}.0) : street(uGrid.z - vG.y, ${BLOCK_Z}.0);
+            float sd = min(sx, sz), fw = (sx < sz ? abs(gDx.x) + abs(gDy.x) : abs(gDx.y) + abs(gDy.y)) + 0.03; // 分支里不能用 fwidth，用外面算好的导数
+            vec2 cell = floor((vG - uGrid.yw) / vec2(${BLOCK_X}.0, ${BLOCK_Z}.0) + 0.5); float kind = gh(cell + 0.5);
+            // 街区里面：有的是绿地，有的是铺装院子
+            if (sd > 5.4 && kind < 0.62) { bool park = kind < 0.4; if (park) lay(L_GRASS, vec3(0.30, 0.33, 0.18), c2, n2); else lay(L_PAVING, vec3(0.44, 0.42, 0.39), c2, n2); float in1 = smoothstep(5.6, 6.4, sd + (gn(vG * 0.5) - 0.5) * (park ? 1.6 : 0.2)) * (park ? smoothstep(0.3, 0.45, gn(vG * 0.09 + cell)) : 1.0); c = mix(c, c2 * (0.8 + 0.4 * gn(vG * 0.12)), in1); n = mix(n, n2, in1); }
+            if (sd < 5.8) {
+              lay(L_PAVING, vec3(0.50, 0.48, 0.44), c2, n2); c2 *= 0.85 + 0.3 * gn(vG * 0.4);
+              float walk = smoothstep(5.5 + fw, 5.5 - fw, sd); c = mix(c, c2, walk); n = mix(n, n2, walk);
+              vec3 a = vec3(0.105, 0.108, 0.114) * (0.75 + 0.5 * gn(vG * 0.3)); float lane = smoothstep(3.6 + fw, 3.6 - fw, sd);
+              float along = sx < sz ? vG.y : vG.x, other = max(sx, sz), dash = smoothstep(0.1 + fw, 0.1 - fw * 0.2, sd) * step(fract(along / 6.0), 0.5) * step(4.4, other) / (1.0 + fw * 5.0);
+              // 路口斑马线
+              float zebra = step(4.4, other) * step(other, 6.8) * step(fract(sd / 1.1), 0.5) * step(sd, 3.3) / (1.0 + fw * 3.0);
+              a = mix(a, vec3(0.42, 0.41, 0.38), max(dash, zebra) * (0.45 + 0.4 * gn(vG * 3.0)));
+              c = mix(c, vec3(0.34, 0.33, 0.31), smoothstep(3.95 + fw, 3.95 - fw, sd)); c = mix(c, a, lane); n = mix(n, vec3(0.0, 0.0, 0.85), lane);
+            }
+          }
+          #endif
           // 车辙
           float t = abs(abs(vG.x - uEx.z - 5.0 - 2.5 * sin(vG.y * 0.11)) - 0.9); float tr = smoothstep(0.32, 0.1, t) * smoothstep(-9.0, 6.0, vG.y) * smoothstep(${front.toFixed(1)}, ${(front - 3).toFixed(1)}, vG.y) * (1.0 - k) * (0.5 + 0.5 * gn(vG * vec2(1.0, 3.0))); c *= 1.0 - 0.35 * tr;
           diffuseColor.rgb = c; gN = n; gR = n.z; }`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(gR, 0.3, 1.0);')
       .replace('#include <normal_fragment_maps>', low ? '' : 'normal = normalize(vTb * vec3(gN.x, 1.0, gN.y));');
   };
-  m.customProgramCacheKey = () => `ground-${low}-${A}-${B}-${front}`;
+  m.customProgramCacheKey = () => `ground-${low}-${A}-${B}-${front}-${!!grid}`;
   return m;
 }
 
@@ -244,7 +273,10 @@ export function buildScenery(level: LevelDef, u: PieceUniforms): { group: THREE.
   const zone = level.zone, wet = level.water;
   const { R, HX, back: zB, road: RZ } = layoutOf(level);
 
-  const ground = new THREE.Mesh(new THREE.CircleGeometry(950, 64), groundMaterial(K, zone ? Math.max(R + 7, 21) : R + 1, R, zone ? zone.cx * 0.3 : 0, RZ - 3));
+  const cityish = level.theme === 'city' || level.theme === 'lot';
+  const grid: Grid | null = cityish ? { w: -HX - 10, e: Math.max(HX + 10, zone ? zone.cx + zone.hx + 9 : 0), back: zB - 11, front: RZ } : null;
+  const onStreet = (x: number, z: number, pad: number): boolean => !!grid && Math.min(...streetDist(grid, x, z)) < 5.6 + pad;
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(950, 64), groundMaterial(K, zone ? Math.max(R + 7, 21) : R + 1, R, zone ? zone.cx * 0.3 : 0, RZ - 3, grid));
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   group.add(ground);
@@ -307,9 +339,9 @@ export function buildScenery(level: LevelDef, u: PieceUniforms): { group: THREE.
   const far = FAR[level.id] ?? FAR[level.theme];
   if (far) group.add(far(new Rng(level.id.length * 53 + 7), R));
   const trees: Spot[] = [], tufts: Spot[] = [];
-  for (let i = 0; i < K.trees * (low ? 0.45 : 1) * Math.min(2.4, Math.max(1, R / 20)); i++) { const p = spot(R + 6, Math.max(95, R + 52), 1.6); if (p) trees.push({ ...p, s: rng.range(0.95, 1.9) }); }
-  for (let i = 0; i < K.grass * (q === 'high' ? 2.2 : low ? 0.25 : 1); i++) { const p = spot(R - 1, Math.max(48, R + 24), 0.2); if (p) tufts.push({ ...p, s: rng.range(0.35, 0.95) }); }
-  group.add(plantTrees(trees, K.tree, K.tall, rng), plantGrass(tufts, K.grassTint, rng), treeLine(K.tree, K.tall, new Rng(level.id.length * 71 + 3), R));
+  for (let i = 0; i < K.trees * (low ? 0.45 : 1) * Math.min(2.4, Math.max(1, R / 20)); i++) { const p = spot(R + 6, Math.max(95, R + 52), 1.6); if (p && !onStreet(p.x, p.z, -0.8)) trees.push({ ...p, s: rng.range(0.95, 1.9) }); }
+  for (let i = 0; i < K.grass * (q === 'high' ? 2.2 : low ? 0.25 : 1); i++) { const p = spot(R - 1, Math.max(48, R + 24), 0.2); if (p && !onStreet(p.x, p.z, 0.3)) tufts.push({ ...p, s: rng.range(0.35, 0.95) }); }
+  group.add(plantTrees(trees, K.tree, K.tall, rng), plantGrass(tufts, K.grassTint, rng), treeLine(K.tree, K.tall, new Rng(level.id.length * 71 + 3), R, cityish));
 
   // 碎石、砖头散在场地边
   const stones = Array.from({ length: low ? 40 : 160 }, () => { const a = rng.range(0, 6.283), r = rng.range(R - 5, R + 22), s = rng.range(0.05, 0.3); return { x: Math.cos(a) * r, z: Math.sin(a) * r, y: s * 0.2, ry: rng.range(0, 6), s: [s, s * 0.6, s * 0.8] as [number, number, number] }; }).filter((o) => Math.abs(o.z - RZ) > 5);
@@ -324,7 +356,6 @@ export function buildScenery(level: LevelDef, u: PieceUniforms): { group: THREE.
   bg.setAttribute('iRest', new THREE.InstancedBufferAttribute(rest, 4));
   const uBg: PieceUniforms = { uStress: { value: 0 }, uNight: u.uNight };
   const blocks = new THREE.InstancedMesh(bg, pieceMaterial(uBg, q), nB * 2);
-  const cityish = level.theme === 'city' || level.theme === 'lot';
   const pal = cityish ? [0xb4b4b0, 0xc9bca4, 0x9fa6aa, 0xbca68c, 0x9c948c, 0xd2ccc0] : level.theme === 'village' ? [0xb98d6a, 0xb5774f, 0xcfc3a8, 0xa9a698] : [0x9aa1a0, 0xa98a70, 0x8c989c];
   const lots: { x: number; z: number; r: number; h: number; m: THREE.Matrix4; m2: THREE.Matrix4; hid: boolean }[] = [];
   const m = new THREE.Matrix4(), c = new THREE.Color();
@@ -333,7 +364,7 @@ export function buildScenery(level: LevelDef, u: PieceUniforms): { group: THREE.
     const far = i > nB * 0.45;
     const lo = far ? Math.max(110, R + 70) : R + 28, hi = far ? 330 : Math.max(115, R + 82);
     let p = spot(lo, hi, 8);
-    for (let k = 0; k < 12 && p && ((p.z > RZ && p.z < RZ + 19 && Math.abs(p.x) < R + 14) || lots.some((o) => Math.hypot(o.x - p!.x, o.z - p!.z) < o.r + 7)); k++) p = spot(lo, hi, 8);
+    for (let k = 0; k < 60 && p && (onStreet(p.x, p.z, Math.max(w, d) / 2 + 1.5) || (p.z > RZ && p.z < RZ + 19 && Math.abs(p.x) < R + 14) || lots.some((o) => Math.hypot(o.x - p!.x, o.z - p!.z) < o.r + 7)); k++) p = spot(lo, hi, 8);
     p ??= { x: 200 + i * 20, z: -200 };
     const h = cityish ? 3.1 * Math.round(rng.range(4, 9) + (far ? rng.range(2, 26) : 0)) : level.theme === 'village' ? 3.1 * Math.round(rng.range(1, 2.4)) : 3.1 * Math.round(rng.range(2, 6));
     const rq = new THREE.Quaternion().setFromAxisAngle(Y, Math.round(rng.range(0, 3)) * (Math.PI / 2));

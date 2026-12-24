@@ -166,10 +166,10 @@ export function waterTower(): Built {
 }
 
 /** 5. 砖烟囱：逐圈砌筑，东侧是唯一可倒的空地 */
-export function chimney(): Built {
+export function chimney(rings = 17, scale = 1.45): Built {
   const bp = new Blueprint();
-  const N = 12, rings = 17, rh = 1.8, t = 0.36;
-  const R = (k: number): number => 2.1 - k * 0.05;
+  const N = 12, rh = 1.8, t = 0.36;
+  const R = (k: number): number => 2.1 - (k * 0.85) / rings;
   const ids: number[][] = [];
   for (let k = 0; k < rings; k++) {
     ids.push([]);
@@ -190,7 +190,7 @@ export function chimney(): Built {
       bp.connect(ids[k][i], ids[k][(i + 1) % N], p, polar(1, a + Math.PI / 2, 0), rh, t, { t1: v3(0, 1, 0), cls: 'main:hoop' });
     }
   }
-  grow(bp, 1.45);
+  grow(bp, scale);
   block(bp, { x: -16, z: 0, w: 8, d: 11, floors: 3, h: 3, mat: 'brick', tint: 0xd8b48c, group: 'west' });
   block(bp, { x: 0, z: -17, w: 13, d: 7, floors: 3, h: 3, mat: 'panel', tint: 0xc9d3dc, group: 'northside' });
   block(bp, { x: 0, z: 17, w: 13, d: 7, floors: 2, h: 3.2, mat: 'brick', tint: 0xcf9f7a, group: 'south' });
@@ -200,7 +200,7 @@ export function chimney(): Built {
     bp, key: east, minor: [ids[rings - 1][3]],
     // 底圈上沿的砖缝承受全部自重与倾覆弯矩，是最先开裂的薄弱面；
     // 上部筒身有环向钢箍，基础有锚固，都更强。底圈开缺口后就沿这道缝整体倾倒
-    targets: { 'base-seam': 0.2 }, fixed: { 'ground-ring': 8, 'ring-ring': 0.65, hoop: 1.45, mono: 4 },
+    targets: { 'base-seam': 0.2 }, fixed: { 'ground-ring': 8, 'ring-ring': 0.45 * scale, hoop: scale, mono: 4 },
   };
 }
 

@@ -177,6 +177,8 @@ export interface SimOptions {
   groundHalf?: number;
   /** 固定不动的凸体（土坡、瓦砾堆）的顶点 */
   solids?: Float32Array[];
+  /** 构件耐打倍数：工具与爆破的伤害除以它 */
+  tough?: number;
 }
 
 export interface Metrics {
@@ -244,7 +246,10 @@ export class Simulation {
   private pendingBlast: { pos: V3; power: number; tick: number }[] = [];
   private st: JointStress = { N: 0, V: 0, M: 0, util: 0, mode: 'compression' };
 
+  private readonly tough: number;
+
   constructor(private R: Rapier, readonly bp: Blueprint, opt: SimOptions = {}) {
+    this.tough = opt.tough ?? 1;
     this.rng = new Rng(opt.seed ?? 7);
     this.maxAwake = opt.maxAwake ?? 220;
     this.height0 = bp.height('main');
@@ -1038,6 +1043,7 @@ export class Simulation {
   strike(pc: Piece, point: V3, dir: V3, strength: number, tool: 'hammer' | 'breaker', radius = 0.5): void {
     if (pc.dead >= 0) return;
     this.disturbed = true;
+    strength /= this.tough;
     const m = pc.member;
     if (tool === 'hammer' || this.tick % 6 === 0) this.fx.push({ t: 'hit', pos: point, normal: mul(dir, -1), mat: pc.mat, tool });
     if (m) {
@@ -1248,12 +1254,24 @@ export class Simulation {
     if (left === 0) { this.detonateTick = -1; this.charges = []; }
   }
 
+  /** 一个药包直接贴在构件上能造成的损伤，1 为刚好打断完好的构件 */
+  blastBite(m: Member, power: number): number {
+    return blastPunch(power) / (this.tough * m.mat.toughness * (Simulation.shapeOf(m.def).kind === 'plate' ? plateFactor(m.def) : sizeFactor(m.def)));
+  }
+
+  /** 按现在布的点，直接挨炸的构件里哪些断不了。界面用来提醒玩家加威力，不算波及 */
+  weakCharges(): Set<number> {
+    const sum = new Map<Member, number>(), out = new Set<number>();
+    for (const c of this.charges) if (c.piece.member) sum.set(c.piece.member, (sum.get(c.piece.member) ?? 0) + this.blastBite(c.piece.member, c.power));
+    for (const c of this.charges) { const m = c.piece.member; if (m && sum.get(m)! < (Simulation.shapeOf(m.def).kind === 'plate' ? 1 : m.integrity - 0.04)) out.add(c.id); }
+    return out;
+  }
+
   /** 虚构的爆破伤害模型：伤害随距离线性衰减，仅为游戏数值 */
   private explode(pos: V3, power: number, host: Member | null): void {
     this.disturbed = true;
     this.lastBlast = this.tick;
     const R = 1.3 + 0.55 * power;
-    const P = 1.5 + 1.3 * power;
     this.fx.push({ t: 'explosion', pos, power });
     const near = this.members.filter((m) => m.state !== 'gone' && m.state !== 'split' && dist(this.piecePos(m.piece), pos) < R + len(m.def.half));
     for (const m of near) {
@@ -1265,8 +1283,8 @@ export class Simulation {
       const dir = norm(sub(this.piecePos(m.piece), pos));
       const r = 0.45 + 0.28 * power;
       const at = m === host ? this.inset(m.piece, pos, r * 0.6) : this.closest(m.piece, pos);
-      if (Simulation.shapeOf(m.def).kind === 'plate') this.dent(m, (P * fall) / (m.mat.toughness * plateFactor(m.def)), at, r * (m === host ? 1.25 : 1), 'blast', dir);
-      else this.hurt(m, (P * fall) / (m.mat.toughness * sizeFactor(m.def)), 'blast', dir, at, r);
+      if (Simulation.shapeOf(m.def).kind === 'plate') this.dent(m, this.blastBite(m, power) * fall, at, r * (m === host ? 1.25 : 1), 'blast', dir);
+      else this.hurt(m, this.blastBite(m, power) * fall, 'blast', dir, at, r);
     }
     this.pendingBlast.push({ pos, power, tick: this.tick + 1 });
   }
@@ -1547,9 +1565,10 @@ export class Simulation {
       m.hitTicks = 10;
       const s = this.sysOf(m);
       if (s) s.extDirty = true;
-      const dmg = clamp((ratio - 0.3) * 0.5, 0, 1.5);
+      let dmg = clamp((ratio - 0.3) * 0.5, 0, 1.5);
       if (dmg > 0.01) {
         const tool = h.from.find((x) => x.isBall || x.isVehicle);
+        if (tool) dmg /= this.tough;
         const tr = tool?.isVehicle ? 1.0 : (this.ball?.radius ?? 0.5);
         if (tool && Simulation.shapeOf(m.def).kind === 'plate') {
           this.dent(m, dmg * 1.6, this.closest(m.piece, tool.p), tr + 0.2, 'impact', norm(h.f));
@@ -1997,6 +2016,9 @@ export function sizeFactor(d: MemberDef): number {
   const s = [d.half.x * 2, d.half.y * 2, d.half.z * 2].sort((a, b) => a - b);
   return clamp(Math.sqrt((s[0] * s[1]) / 0.16), 0.45, 2.6);
 }
+
+/** 药包威力对应的损伤量，虚构数值 */
+const blastPunch = (power: number): number => 1.5 + 1.3 * power;
 
 /** 板的抗凿系数，随厚度变化 */
 export const plateFactor = (d: MemberDef): number => clamp((Math.min(d.half.x, d.half.y, d.half.z) * 2) / 0.24, 0.45, 1.8);

@@ -278,7 +278,9 @@ export class Hud {
       const r2 = (x: number): number => Math.round(x * 100) / 100;
       const armed = s.sim.detonateTick >= 0;
       const order = [...cs].sort((x, y) => x.delay - y.delay);
-      const item = (c: Charge, i: number): HTMLElement => h('li', null, h('b', null, i + 1), h('span', null, `威力 ${c.power}`),
+      const weak = armed ? new Set<number>() : s.sim.weakCharges();
+      P.classList.toggle('warned', weak.size > 0);
+      const item = (c: Charge, i: number): HTMLElement => h('li', null, h('b', null, i + 1), h('span', null, `威力 ${c.power}`, weak.has(c.id) ? h('em', null, '炸不断') : null),
         repeat('left', '提前', () => { c.delay = r2(Math.max(0, c.delay - 0.05)); }), h('span', { class: 'd' }, `${c.delay.toFixed(2)} s`), repeat('right', '推后', () => { c.delay = r2(Math.min(10, c.delay + 0.05)); }),
         h('button', { class: 'mini', type: 'button', 'aria-label': '删除点位', onclick: () => host.removeCharge(c.id) }, icon('trash')));
       const old = this.panel.querySelector('details');
@@ -287,6 +289,7 @@ export class Hud {
         h('div', { class: 'row' }, num('威力', String(B.power), () => { B.power = Math.max(1, B.power - 1); }, () => { B.power = Math.min(st.maxPower, B.power + 1); }), num('延时', `${B.delay.toFixed(2)}s`, () => { B.delay = r2(Math.max(0, B.delay - 0.05)); }, () => { B.delay = r2(Math.min(10, B.delay + 0.05)); })),
         h('div', { class: 'row' }, num('每点递增', `${B.step.toFixed(2)}s`, () => { B.step = r2(Math.max(0, B.step - 0.05)); }, () => { B.step = r2(Math.min(2, B.step + 0.05)); }), h('span', { class: 'cnt' }, s.sandbox ? `${cs.length} 点` : `${cs.length}/${st.slots} 点 · ${money(s.chargeCost())}`)),
         cs.length ? h('details', { open: wasOpen }, h('summary', null, '点位与起爆顺序'), h('ol', null, order.map(item))) : h('p', { class: 'tip' }, '点构件布点，编号就是起爆顺序。布好一个，可以照样铺满同一层。'),
+        weak.size ? h('p', { class: 'warn' }, `有 ${weak.size} 个点威力不够，构件炸不断。加大威力重布，或在同一根上再补一个。`) : null,
         cs.length ? h('div', { class: 'row' }, button('同层铺满（F）', () => host.act('fill'), { cls: 'small ghost', icon: 'plus', disabled: armed, id: 'fill' })) : null,
         h('div', { class: 'row' }, button('预览', () => host.act('preview'), { cls: 'small ghost', icon: 'play', disabled: !cs.length || armed }), button('撤销', () => host.act('undo'), { cls: 'small ghost', icon: 'back', disabled: !cs.length || armed }), button(armed ? '起爆中' : '起爆', () => host.act('detonate'), { cls: 'small danger', icon: 'bolt', disabled: !cs.length || armed, id: 'detonate' })),
       ];

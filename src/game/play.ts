@@ -193,7 +193,7 @@ export class Play implements HudHost, InputHost {
       case 'dozer': this.toggleDozer(); break;
     }
   }
-  tool(t: ToolView): void { this.owned(t) ? this.setTool(t) : (this.hud.toast(`还没有${t === 'spray' ? '' : KNAME[t]}，完成合同后到“装备”里购买`, 'warn'), this.snd.ui('error')); }
+  tool(t: ToolView): void { this.owned(t) ? this.setTool(t) : (this.hud.toast(t !== 'none' && t !== 'spray' && this.s.level.ban?.includes(t) && !this.s.sandbox ? `这份合同不许用${KNAME[t]}` : `还没有${t === 'spray' ? '' : KNAME[t]}，完成合同后到“装备”里购买`, 'warn'), this.snd.ui('error')); }
   ballTurn(turn: number, lift: number): void { this.s.adjustBall(turn, lift); }
   ballAngle(a: number): void { this.s.sim.setBallAngle(a); }
   jump(on: boolean): void { this.input.jump = on; }

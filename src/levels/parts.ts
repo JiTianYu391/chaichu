@@ -45,8 +45,13 @@ export function ringBeam(bp: Blueprint, axis: 'x' | 'z', c: number, stops: numbe
   return ids;
 }
 
+let alone = false;
+/** 只取主体：f 里的 block() 一律不生成邻楼 */
+export function bare<T>(f: () => T): T { alone = true; try { return f(); } finally { alone = false; } }
+
 /** 小体量承重墙结构（邻楼、泵房等），每层 8 片墙 + 2 块楼板 */
 export function block(bp: Blueprint, o: { x: number; z: number; w: number; d: number; floors: number; h: number; mat: MatId; tint?: number; group: string; roofTint?: number }): void {
+  if (alone) return;
   const from = bp.members.length;
   const g = bp.group;
   bp.group = o.group;

@@ -150,7 +150,7 @@ export class Session {
     this.sandbox = !!o.sandbox;
     this.decor = built.bp.decor;
     this.solids = siteProps(level).filter((o) => o.hx > 0);
-    this.sim = new Simulation(R, built.bp, { targets: built.targets, fixed: built.fixed, wear: built.wear, maxAwake: o.maxAwake, solids: level.mounds?.map(moundHull) });
+    this.sim = new Simulation(R, built.bp, { targets: built.targets, fixed: built.fixed, wear: built.wear, maxAwake: o.maxAwake, solids: level.mounds?.map(moundHull), tough: level.tough });
     for (const def of level.items) {
       if (this.sandbox || (o.found?.includes(def.id) && !def.clue)) continue;
       if (o.found?.includes(def.id)) continue;

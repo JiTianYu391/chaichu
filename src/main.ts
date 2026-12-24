@@ -25,9 +25,11 @@ async function boot(): Promise<void> {
   const RAPIER = (await import('@dimforge/rapier3d-compat')).default;
   await RAPIER.init();
   step('正在翻账本');
-  const [{ SaveStore }, { App }] = await Promise.all([import('./save/store'), import('./app')]);
+  const [{ SaveStore }, { App }, { releaseDeposit }] = await Promise.all([import('./save/store'), import('./app'), import('./save/apply')]);
   const store = new SaveStore();
   const status = await store.load();
+  // 上次作业中途关掉了页面：保证金退回来
+  if (store.data.endless.held) void store.update((s) => releaseDeposit(s, true));
   step('正在装车：材质');
   const { loadTextures } = await import('./render/assets');
   // 网络慢就先开门营业，贴图到了自动换上

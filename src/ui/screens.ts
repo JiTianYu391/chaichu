@@ -1,6 +1,8 @@
 import { type Settlement } from '../economy/settle';
-import { MAX_LEVEL, TOOLS, TOOL_IDS, type ToolId, nextPrice } from '../economy/tools';
-import { ALL_ITEMS, CHAPTERS, CLUES, LEVELS, type LevelDef, PAGES, chapterOf } from '../levels';
+import { MAX_LEVEL, TOOLS, TOOL_IDS, type ToolId, nextPrice, refineText } from '../economy/tools';
+import { ALL_ITEMS, CHAPTERS, CLUES, LEVELS, type LevelDef, PAGES, chapterOf, levelById } from '../levels';
+import { GRADES, isEndless, offerId, offers, rankTitle } from '../levels/endless';
+import { endlessOpen, rerollPrice } from '../save/apply';
 import { clueCount, pageCount, unreadCount, visibleMails } from '../levels/story';
 import type { Quality, SaveData, Settings } from '../save/schema';
 import { button, h, icon, money, stars } from './dom';
@@ -11,6 +13,7 @@ export interface UiHost {
   save(): SaveData;
   play(level: string, sandbox: boolean): void;
   buy(id: ToolId): boolean;
+  reroll(): void;
   readMail(id: string): void;
   setSettings(p: Partial<Settings>): void;
   exportSave(): void;
@@ -58,6 +61,7 @@ export function thumb(L: LevelDef): HTMLElement {
     }
     g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.moveTo(8, oy); g.lineTo(W - 8, oy); g.stroke();
     url = c.toDataURL('image/png');
+    if (thumbCache.size > 60) thumbCache.delete(thumbCache.keys().next().value!);
     thumbCache.set(L.id, url);
   }
   return h('img', { class: 'thumb', src: url, alt: `${L.tag}立面示意`, width: 320, height: 200 });
@@ -73,7 +77,8 @@ export function mainMenu(u: UiHost, note: string | null): HTMLElement {
     h('nav', null,
       button(fresh ? '开始营业' : '回公司', () => u.terminal(fresh ? 'mail' : 'jobs'), { cls: 'big primary', icon: 'play', id: 'start' }),
       button('沙盒拆除', () => { u.click(); document.querySelector('.sandpick')?.toggleAttribute('hidden'); }, { cls: 'big', icon: 'box', id: 'sandbox' }),
-      h('div', { class: 'sandpick', hidden: true }, h('p', null, '全部工具满级，不计费，也没有奖励。挑一栋：'), CHAPTERS.map((c) => h('div', null, h('b', null, c.name), c.levels.map((l) => button(l.tag, () => u.play(l.id, true), { cls: 'small', id: `sand-${l.id}` }))))),
+      h('div', { class: 'sandpick', hidden: true }, h('p', null, '全部工具满级，不计费，也没有奖励。挑一栋：'), CHAPTERS.map((c) => h('div', null, h('b', null, c.name), c.levels.map((l) => button(l.tag, () => u.play(l.id, true), { cls: 'small', id: `sand-${l.id}` })))),
+        h('div', null, h('b', null, '碰运气'), button('随机一栋', () => u.play(offerId(4 + Math.floor(Math.random() * 20), 1, Math.floor(Math.random() * 2 ** 31)), true), { cls: 'small wide', icon: 'refresh', id: 'sand-random' }))),
       button('设置', () => openSettings(u), { cls: 'big', icon: 'gear', id: 'settings' })),
     h('footer', null, fresh ? h('span', null, '账上零元，一把大锤，从一间老砖房开始。') : [h('span', null, icon('coin'), money(s.money)), h('span', null, icon('star'), `${totalStars(s)}/${LEVELS.length * 3}`), unread ? h('span', null, icon('mail'), `${unread} 封未读`) : null]));
 }
@@ -99,8 +104,11 @@ function jobs(u: UiHost, el: HTMLElement, pick?: string): void {
   const s = u.save();
   let last = 0;
   LEVELS.forEach((_, i) => { if (unlocked(s, i)) last = i; });
-  const cur = LEVELS.find((l) => l.id === pick) ?? LEVELS[last];
-  const at = chapterOf(cur.id);
+  const E = s.endless, free = endlessOpen(s), board = free ? offers(E.rank, E.seed) : [];
+  // 战役打完后默认停在随机合同上
+  const cur = (pick && (LEVELS.some((l) => l.id === pick) || board.includes(pick)) ? levelById(pick) : free ? levelById(board[1]) : undefined) ?? LEVELS[last];
+  const rand = isEndless(cur.id), at = rand ? -1 : chapterOf(cur.id);
+  const choose = (id: string) => (): void => { u.click(); el.replaceChildren(); jobs(u, el, id); el.scrollTop = 0; el.closest('.terminal')?.classList.add('detail'); };
   // 只展开当前章；还没到的章只露个名字
   const list = h('div', { class: 'joblist' }, CHAPTERS.map((c, k) => {
     const first = LEVELS.indexOf(c.levels[0]), open = unlocked(s, first), n = c.levels.reduce((q, l) => q + (s.levels[l.id]?.stars ?? 0), 0);
@@ -108,24 +116,32 @@ function jobs(u: UiHost, el: HTMLElement, pick?: string): void {
       h('summary', null, h('i', null, `第${'一二三四五'[k]}章`), h('b', null, c.name), h('small', null, open ? c.blurb : `完成${CHAPTERS[k - 1].name}章后开放`), open ? h('span', { class: 'cs' }, icon('star'), `${n}/${c.levels.length * 3}`) : icon('lock', 'lk')),
       h('ul', null, c.levels.map((l, j) => {
         const ok = unlocked(s, first + j), r = s.levels[l.id];
-        return h('li', null, h('button', { type: 'button', id: `job-${l.id}`, class: `${l === cur ? 'on' : ''} ${ok ? '' : 'locked'}`, onclick: () => { u.click(); el.replaceChildren(); jobs(u, el, l.id); el.scrollTop = 0; el.closest('.terminal')?.classList.add('detail'); } },
+        return h('li', null, h('button', { type: 'button', id: `job-${l.id}`, class: `${l === cur ? 'on' : ''} ${ok ? '' : 'locked'}`, onclick: choose(l.id) },
           h('span', { class: 'no' }, first + j + 1), h('span', { class: 'nm' }, h('b', null, l.name), h('small', null, ok ? `${l.tag} · ${money(l.fee)}` : '完成上一份合同后开放')), ok ? stars(r?.stars ?? 0) : icon('lock', 'lk')));
       })));
   }));
-  const idx = LEVELS.indexOf(cur), open = unlocked(s, idx), rec = s.levels[cur.id];
+  const price = rerollPrice(s);
+  list.append(h('details', { open: rand, class: free ? 'free' : 'locked', id: 'ch-x' },
+    h('summary', null, h('i', null, '第六章'), h('b', null, '接单不停'), h('small', null, free ? `${rankTitle(E.rank)} · 资质 ${E.rank}` : '完成废墟章后开放'), free ? h('span', { class: 'cs' }, icon('folder'), String(E.done)) : icon('lock')),
+    free ? h('ul', null, board.map((id, g) => { const l = levelById(id)!; return h('li', null, h('button', { type: 'button', id: `job-x${g}`, class: l === cur ? 'on' : '', onclick: choose(id) },
+      h('span', { class: `gr g${g}` }, GRADES[g]), h('span', { class: 'nm' }, h('b', null, l.name), h('small', null, [l.tag, money(l.fee), ...(l.twists ?? [])].join(' · '))))); }),
+      h('li', { class: 'reroll' }, h('span', null, E.streak > 1 ? `连续完成 ${E.streak} 单，最长 ${E.bestStreak} 单` : '做成一份就换一批'), button(`换一批 ${money(price)}`, () => u.reroll(), { cls: 'sm', id: 'reroll', icon: 'refresh', disabled: s.money < price }))) : ''));
+  const idx = LEVELS.indexOf(cur), short = rand && (cur.deposit ?? 0) > s.money, open = rand ? !short : unlocked(s, idx), rec = s.levels[cur.id];
   const detail = h('article', { class: 'sheet' },
     thumb(cur),
     h('div', { class: 'sheethead' }, h('h2', null, cur.name), h('p', { class: 'from' }, `委托方：${cur.client}`)),
+    cur.twists?.length ? h('p', { class: 'twists' }, cur.twists.map((t) => h('b', null, t))) : null,
     h('p', { class: 'brief' }, cur.brief),
     h('p', { class: 'tipbox' }, h('b', null, '段姨批注'), cur.tip),
     h('dl', { class: 'terms' },
       h('div', null, h('dt', null, '合同款'), h('dd', null, money(rec?.stars ? cur.fee * 0.6 : cur.fee), rec?.stars ? h('small', null, '重复合同六折') : null)),
+      cur.deposit ? h('div', null, h('dt', null, '保证金'), h('dd', null, money(cur.deposit), h('small', null, '达标退回，否则不退'))) : null,
       h('div', null, h('dt', null, '限时'), h('dd', null, cur.alarm ? `警报后 ${cur.alarm} 秒` : '不限时')),
       h('div', null, h('dt', null, '邻楼'), h('dd', null, cur.neighborCost ? `损坏按比例赔，最高 ${money(cur.neighborCost)}` : '周围没有要保护的楼'))),
     h('h3', null, '目标'),
     h('ul', { class: 'req' }, cur.goals.map((g) => h('li', null, h('i', { class: 'sq' }), g.text)), cur.extras.map((g) => h('li', { class: 'ex' }, icon('star'), g.text, h('em', null, `+${money(g.reward ?? 0)}`)))),
     rec ? h('p', { class: 'best' }, `做过 ${rec.plays} 次 · 最多赚 ${money(rec.bestNet)} · 最高拆除 ${Math.floor(rec.bestPercent * 100)}%${rec.bestTime ? ` · 最快 ${Math.round(rec.bestTime)} 秒离场` : ''}`) : null,
-    h('div', { class: 'cta' }, button('合同列表', () => el.closest('.terminal')?.classList.remove('detail'), { cls: 'ghost onlyphone', icon: 'back' }), button(open ? '出发' : '还没开放', () => u.play(cur.id, false), { cls: 'primary big', icon: open ? 'truck' : 'lock', disabled: !open, id: 'go' })));
+    h('div', { class: 'cta' }, button('合同列表', () => el.closest('.terminal')?.classList.remove('detail'), { cls: 'ghost onlyphone', icon: 'back' }), button(open ? '出发' : short ? '保证金不够' : '还没开放', () => u.play(cur.id, false), { cls: 'primary big', icon: open ? 'truck' : 'lock', disabled: !open, id: 'go' })));
   el.append(list, detail);
 }
 
@@ -144,13 +160,13 @@ function mail(u: UiHost, el: HTMLElement, pick?: string): void {
 function shop(u: UiHost, el: HTMLElement): void {
   const s = u.save();
   el.append(h('div', { class: 'shop' }, TOOL_IDS.map((id) => {
-    const t = TOOLS[id], lv = s.tools[id], price = nextPrice(id, lv);
+    const t = TOOLS[id], lv = s.tools[id], price = nextPrice(id, lv, endlessOpen(s)), fine = lv >= MAX_LEVEL && price !== null;
     const can = price !== null && s.money >= price;
     return h('article', { class: `ware ${lv ? '' : 'unowned'}` },
       h('div', { class: 'wh' }, icon(id), h('div', null, h('h3', null, t.name), h('small', null, t.cost)), h('span', { class: 'lv' }, Array.from({ length: MAX_LEVEL }, (_, i) => h('i', { class: i < lv ? 'on' : '' })))),
       h('p', null, t.desc),
-      h('ul', { class: 'steps' }, t.levels.map((x, i) => h('li', { class: i < lv ? 'own' : i === lv ? 'next' : '' }, x))),
-      price === null ? h('p', { class: 'max' }, icon('check'), '已满级') : button(`${lv ? '升级' : '购买'} ${money(price)}`, () => { if (u.buy(id)) u.terminal('shop'); }, { cls: can ? 'primary' : '', disabled: !can, id: `buy-${id}`, icon: can ? undefined : 'lock' }),
+      h('ul', { class: 'steps' }, t.levels.map((x, i) => h('li', { class: i < lv ? 'own' : i === lv ? 'next' : '' }, x)), fine ? h('li', { class: 'next fine' }, `精修 ${lv - MAX_LEVEL + 1}：${refineText(id, lv + 1)}`) : lv > MAX_LEVEL ? h('li', { class: 'own fine' }, `精修 ${lv - MAX_LEVEL}：${refineText(id, lv)}`) : null),
+      price === null ? h('p', { class: 'max' }, icon('check'), '已满级') : button(`${fine ? '精修' : lv ? '升级' : '购买'} ${money(price)}`, () => { if (u.buy(id)) u.terminal('shop'); }, { cls: can ? 'primary' : '', disabled: !can, id: `buy-${id}`, icon: can ? undefined : 'lock' }),
       !can && price !== null ? h('small', { class: 'short' }, `还差 ${money(price - s.money)}`) : null);
   })));
 }
@@ -164,7 +180,7 @@ function files(u: UiHost, el: HTMLElement): void {
     unlocked(s, CHAPTERS[0].levels.length) ? h('section', null, h('h2', null, '舅舅的笔记'), h('p', { class: 'from' }, `已捡到 ${pageCount(s)}/${PAGES.length} 页。`),
       h('ul', { class: 'pages' }, LEVELS.slice(CHAPTERS[0].levels.length).map((l, i) => { const c = l.items.find((x) => x.clue)!, got = s.found.includes(c.id), ok = unlocked(s, CHAPTERS[0].levels.length + i); return h('li', { class: got ? 'got' : '' }, h('b', null, `第 ${i + 1} 页`), h('small', null, ok ? l.name : '合同未开放'), h('p', null, got ? c.text ?? '' : ok ? `还没找到：${c.hint}` : '……')); }))) : null,
     h('section', null, h('h2', null, '寻获的财物'), h('ul', { class: 'clues' }, ALL_ITEMS.filter((x) => !x.clue && unlocked(s, LEVELS.indexOf(CHAPTERS[chapterOf(x.level)].levels[0]))).map((x) => { const got = s.found.includes(x.id); const li = LEVELS.findIndex((l) => l.id === x.level); return h('li', { class: got ? 'got' : '' }, icon(got ? 'check' : 'box'), h('b', null, got ? x.name : '？'), h('small', null, unlocked(s, li) ? `${LEVELS[li].name} · ${x.hint}` : '合同未开放'), h('em', null, money(x.value))); }))),
-    s.lastSettlement ? h('section', null, h('h2', null, '上一单'), h('p', { class: 'from' }, LEVELS.find((l) => l.id === s.lastSettlement!.levelId)?.name ?? ''), bill(s.lastSettlement)) : null));
+    s.lastSettlement ? h('section', null, h('h2', null, '上一单'), h('p', { class: 'from' }, levelById(s.lastSettlement.levelId)?.name ?? ''), bill(s.lastSettlement)) : null));
 }
 
 export function bill(st: Settlement): HTMLElement {
@@ -172,11 +188,12 @@ export function bill(st: Settlement): HTMLElement {
     h('tfoot', null, h('tr', { class: st.net < 0 ? 'neg' : '' }, h('td', null, '本单净收入'), h('td', { id: 'net' }, money(st.net)))));
 }
 
-export function settlementScreen(L: LevelDef, st: Settlement, balance: number, o: { replay: (() => void) | null; again: () => void; home: () => void; news: number }): HTMLElement {
+export function settlementScreen(L: LevelDef, st: Settlement, balance: number, o: { replay: (() => void) | null; again: () => void; home: () => void; news: number; rank?: number }): HTMLElement {
   return h('main', { class: 'screen settle' }, h('article', { class: 'sheet' },
     h('header', null, h('div', null, h('p', { class: 'from' }, L.name), h('h2', { id: 'verdict' }, st.success ? '合同完成' : '合同未达标')), h('div', { class: 'bigstars', id: 'stars', 'data-n': String(st.stars) }, [0, 1, 2].map((i) => icon('star', i < st.stars ? `on d${i}` : 'off')))),
     h('ul', { class: 'req' }, st.goals.map((g) => h('li', { class: `${g.ok ? 'ok' : 'miss'} ${g.main ? '' : 'ex'}` }, icon(g.ok ? 'check' : 'close'), g.text, h('b', null, g.value)))),
     bill(st),
+    o.rank ? h('p', { class: 'tipbox' }, h('b', null, `资质升到 ${o.rank} · ${rankTitle(o.rank)}`), '合同板换了一批新活。') : null,
     h('p', { class: 'from' }, st.net < 0 && balance === 0 ? '账上见底了，但大锤永远免费，重做小合同就能翻身。' : `公司余额 ${money(balance)}`),
     h('div', { class: 'cta' }, o.replay ? button('看回放', o.replay, { icon: 'camera', id: 'replay' }) : null, button('再拆一次', o.again, { icon: 'refresh', id: 'again' }), button(o.news ? `回公司（${o.news} 封新邮件）` : '回公司', o.home, { cls: 'primary', icon: 'exit', id: 'home' }))));
 }

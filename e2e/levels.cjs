@@ -4,11 +4,11 @@ const { sleep } = require('./driver.cjs');
 const near0 = (m) => Math.abs(m.x) < 3;
 
 /** 在无人机视角点构件布药包；power / delay 用面板按钮调 */
-async function blast(d, plan) {
+async function blast(d, plan, dist = 24) {
   if (d.touch) await d.click('[aria-label="定向爆破"]'); else await d.key('4');
   await sleep(200);
   await d.drone();
-  await d.low(24);
+  await d.low(dist);
   // 把“每点递增”归零，延时由计划决定
   const set = async (label, cur, want) => { for (let i = 0; i < 80; i++) { const v = await cur(); if (Math.abs(v - want) < 0.02) return; await d.click(`.panel [aria-label="${label}${v > want ? '减小' : '增大'}"]`); } };
   const B = () => d.ev(() => ({ ...window.__game.app.play_.hud.blast }));

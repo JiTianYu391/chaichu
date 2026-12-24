@@ -1,8 +1,9 @@
 import { LEVELS } from '../levels';
-import { MAX_LEVEL, TOOL_IDS, type ToolId } from '../economy/tools';
+import { isEndless } from '../levels/endless';
+import { MAX_LEVEL, MAX_REFINE, TOOL_IDS, type ToolId } from '../economy/tools';
 import type { Settlement } from '../economy/settle';
 
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
 export const APP_ID = 'chaichu-demolition';
 
 export type Quality = 'low' | 'medium' | 'high';
@@ -29,13 +30,28 @@ export interface LevelRecord {
   bestTime: number;
 }
 
+/** 战役之后的随机合同 */
+export interface EndlessState {
+  /** 资质等级，决定合同难度与报价 */
+  rank: number;
+  done: number;
+  streak: number;
+  bestStreak: number;
+  /** 当前合同板的种子 */
+  seed: number;
+  /** 最近做成的合同编号，再做按重复合同算 */
+  last: string[];
+  /** 押着的保证金：结算时先退回再按结果扣 */
+  held: { id: string; amount: number } | null;
+}
+
 export interface SaveData {
   version: typeof SAVE_VERSION;
   /** 每次写入递增，用于发现其他标签页的更新 */
   rev: number;
   updatedAt: number;
   money: number;
-  /** 0 = 未解锁，1..4 = 等级 */
+  /** 0 = 未解锁，1..6 = 等级，再往上是精修 */
   tools: Record<ToolId, number>;
   levels: Record<string, LevelRecord>;
   /** 已领取的财物与线索 */
@@ -44,6 +60,7 @@ export interface SaveData {
   /** 已发放奖励的作业编号，防止重复领取 */
   settledRuns: string[];
   lastSettlement: Settlement | null;
+  endless: EndlessState;
   settings: Settings;
   tutorialDone: boolean;
 }
@@ -52,11 +69,13 @@ export const DEFAULT_SETTINGS: Settings = {
   quality: 'medium', master: 0.8, sfx: 0.9, ambient: 0.5, shake: 0.7, bob: true, autoSlowmo: true, sensitivity: 1,
 };
 
+export const newEndless = (seed = 1): EndlessState => ({ rank: 0, done: 0, streak: 0, bestStreak: 0, seed, last: [], held: null });
+
 export function newSave(now = Date.now()): SaveData {
   return {
     version: SAVE_VERSION, rev: 0, updatedAt: now, money: 0,
     tools: { hammer: 1, breaker: 0, ball: 0, blast: 0, dozer: 0 },
-    levels: {}, found: [], mailsRead: [], settledRuns: [], lastSettlement: null,
+    levels: {}, found: [], mailsRead: [], settledRuns: [], lastSettlement: null, endless: newEndless(1 + (now % 1_000_000)),
     settings: { ...DEFAULT_SETTINGS }, tutorialDone: false,
   };
 }
@@ -96,7 +115,10 @@ function v2to3(o: Record<string, unknown>): Record<string, unknown> {
   return { ...o, version: 3, settings: { ...st, shake: st.shake === false ? 0 : DEFAULT_SETTINGS.shake } };
 }
 
-const MIGRATIONS: Record<number, (o: Record<string, unknown>) => Record<string, unknown>> = { 1: v1to2, 2: v2to3 };
+/** v3 → v4：战役之后的随机合同 */
+const v3to4 = (o: Record<string, unknown>): Record<string, unknown> => ({ ...o, version: 4, endless: newEndless(1 + ((isNum(o.updatedAt) ? Math.abs(Math.floor(o.updatedAt)) : 0) % 1_000_000)) });
+
+const MIGRATIONS: Record<number, (o: Record<string, unknown>) => Record<string, unknown>> = { 1: v1to2, 2: v2to3, 3: v3to4 };
 
 /** 把任意来源的数据升级并严格校验为当前版本；不合格则抛 SaveError */
 export function parseSave(raw: unknown): SaveData {
@@ -111,7 +133,7 @@ export function parseSave(raw: unknown): SaveData {
   const tools = {} as Record<ToolId, number>;
   for (const id of TOOL_IDS) {
     const v = (o.tools as Record<string, unknown>)[id] ?? (id === 'hammer' ? 1 : 0);
-    if (!isNum(v) || v < 0 || v > MAX_LEVEL || !Number.isInteger(v)) return bad(`工具 ${id}`);
+    if (!isNum(v) || v < 0 || v > MAX_LEVEL + MAX_REFINE || !Number.isInteger(v)) return bad(`工具 ${id}`);
     tools[id] = id === 'hammer' ? Math.max(1, v) : v;
   }
   if (!isObj(o.levels)) return bad('关卡');
@@ -121,6 +143,10 @@ export function parseSave(raw: unknown): SaveData {
     if (!isObj(v) || !isNum(v.plays) || !isNum(v.stars) || v.stars < 0 || v.stars > 3) return bad(`关卡 ${k}`);
     levels[k] = { plays: v.plays, stars: v.stars, bestNet: isNum(v.bestNet) ? v.bestNet : 0, bestPercent: isNum(v.bestPercent) ? v.bestPercent : 0, bestTime: isNum(v.bestTime) ? v.bestTime : 0 };
   }
+  const e = isObj(o.endless) ? o.endless : bad('随机合同');
+  const count = (x: unknown): number => (isNum(x) && x >= 0 && Number.isInteger(x) ? Math.min(x, 9000) : bad('随机合同'));
+  const held = isObj(e.held) && typeof e.held.id === 'string' && isNum(e.held.amount) && e.held.amount >= 0 ? { id: e.held.id, amount: Math.round(e.held.amount) } : null;
+  const endless: EndlessState = { rank: count(e.rank), done: count(e.done), streak: count(e.streak), bestStreak: count(e.bestStreak), seed: isNum(e.seed) ? Math.abs(Math.floor(e.seed)) % 2 ** 31 : 1, last: strs(e.last) ? e.last.filter(isEndless).slice(-12) : [], held };
   if (!strs(o.found) || !strs(o.mailsRead) || !strs(o.settledRuns)) return bad('记录');
   const s = isObj(o.settings) ? o.settings : bad('设置');
   const unit = (x: unknown, d: number): number => (isNum(x) ? Math.min(1, Math.max(0, x)) : d);
@@ -133,6 +159,7 @@ export function parseSave(raw: unknown): SaveData {
     tools, levels,
     found: [...new Set(o.found)], mailsRead: [...new Set(o.mailsRead)], settledRuns: o.settledRuns.slice(-100),
     lastSettlement: isObj(o.lastSettlement) && Array.isArray(o.lastSettlement.lines) && Array.isArray(o.lastSettlement.goals) && Array.isArray(o.lastSettlement.items) ? (o.lastSettlement as unknown as Settlement) : null,
+    endless,
     settings: {
       quality: ['low', 'medium', 'high'].includes(s.quality as string) ? (s.quality as Quality) : D.quality,
       master: unit(s.master, D.master), sfx: unit(s.sfx, D.sfx), ambient: unit(s.ambient, D.ambient),

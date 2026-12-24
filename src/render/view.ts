@@ -102,7 +102,7 @@ export class View {
     this.fog0 = 0.0016 + 0.0012 * sky.p.haze;
     this.scene.fog = new THREE.FogExp2(aces(sky.fog, sky.p.exposure).getHex(), this.fog0);
     this.setupShadow();
-    this.fx = new Effects(quality, sky.ambient.clone().add(sky.sunColor.clone().multiplyScalar(0.2)), sky.p.exposure);
+    this.fx = new Effects(quality, sky.ambient, sky.sunColor, sky.sun, sky.p.exposure, clamp(Math.cbrt(s.sim.metrics.total / 250_000), 0.7, 4));
     this.scene.add(this.fx.group);
     this.rec = rec ?? new Recorder(s.sim);
 
@@ -228,14 +228,14 @@ export class View {
   private play(e: FxEvent): void {
     const d = this.camPos.distanceTo(V(e.pos));
     const side = (): number => clamp(V(e.pos).sub(this.camPos).normalize().dot(new THREE.Vector3(1, 0, 0).applyQuaternion(this.cam.quaternion)) * 1.6, -1, 1);
-    if (e.t === 'explosion') { this.fx.explosion(e.pos, e.power); this.shake.impulse(0.55 + e.power * 0.13, d, 75, side()); }
+    if (e.t === 'explosion') { this.fx.explosion(e.pos, e.power); if (e.power > 1) this.fx.billow(e.pos, 'concrete', e.pos, 0.35 + e.power * 0.08); this.shake.impulse(0.55 + e.power * 0.13, d, 75, side()); }
     else if (e.t === 'break') {
       const s = clamp(e.size, 0.3, 2.6);
       this.fx.puff(e.pos, e.mat, s * 1.15, 2 + s * 2.4, 0.6 + Math.min(2, e.vel * 0.12));
       this.fx.debris(e.pos, MATERIALS[e.mat].color, 3 + s * 3, 1.8 + Math.min(4, e.vel * 0.25), 0.1 + s * 0.05);
     } else if (e.t === 'impact') {
       const k = clamp(Math.log10(Math.max(10, e.energy)) - 2.6, 0, 3.4);
-      if (k > 0.25) { this.fx.puff({ x: e.pos.x, y: Math.max(0.2, e.pos.y), z: e.pos.z }, e.pos.y < 1 ? 'ground' : e.mat, 0.7 + k * 0.7, k * 2.4, 0.7 + k * 0.6); if (k > 0.8 && e.pos.y < 3) this.fx.roll(e.pos, e.mat === 'steel' || e.mat === 'glass' ? 'ground' : e.mat, k * 0.55); this.shake.rumble(0.12 + k * 0.2, d, 38); if (k > 2.4) this.shake.impulse((k - 2) * 0.4, d, 45, side()); }
+      if (k > 0.25) { this.fx.puff({ x: e.pos.x, y: Math.max(0.2, e.pos.y), z: e.pos.z }, e.pos.y < 1 ? 'ground' : e.mat, 0.7 + k * 0.7, k * 2.4, 0.7 + k * 0.6); if (k > 0.8 && e.pos.y < 3) this.fx.roll(e.pos, e.mat === 'steel' || e.mat === 'glass' ? 'ground' : e.mat, k * 0.55); if (k > 1.5) this.fx.billow(e.pos, e.pos.y < 1.5 && Math.random() < 0.4 ? 'ground' : e.mat, e.pos, 0.55 + k * 0.17); this.shake.rumble(0.12 + k * 0.2, d, 38); if (k > 2.4) this.shake.impulse((k - 2) * 0.4, d, 45, side()); }
     } else if (e.t === 'hit') {
       const big = e.tool === 'ball';
       this.fx.puff(e.pos, e.mat, big ? 1.6 : 0.5, big ? 8 : e.tool === 'hammer' ? 3 : 1, big ? 1.4 : 0.7);
@@ -260,6 +260,7 @@ export class View {
       if (!b.awake || b.mass < 1200 || b.isBall || b.isVehicle || Math.hypot(b.lv.x, b.lv.y, b.lv.z) < 2.2 || Math.random() > 0.3) continue;
       const pc = b.pieces[Math.floor(Math.random() * b.pieces.length)];
       if (pc.mat !== 'steel' && pc.mat !== 'glass') this.fx.puff(sim.piecePos(pc), pc.mat, 1.5, 1.2, 0.5);
+      if (b.mass > 20_000 && pc.mat !== 'glass') { const p = sim.piecePos(pc); this.fx.billow(p, pc.mat, p, 0.5, 0.5); }
     }
   }
 
@@ -632,7 +633,7 @@ export class View {
     else { this.syncPieces(alpha, fxDt); this.syncProps(alpha, dt); }
     if (!this.replay && this.decor.step(fxDt)) this.pieces.moved = true;
     this.camera(alpha, dt);
-    this.fx.update(this.replay ? (this.replay.paused ? 0 : dt * this.replay.speed) : fxDt);
+    this.fx.update(this.replay ? (this.replay.paused ? 0 : dt * this.replay.speed) : fxDt, this.cam);
     const u = this.pieces.uniforms.uStress;
     u.value += ((this.stress && !this.replay ? 1 : 0) - u.value) * Math.min(1, dt * 9);
     if (u.value < 0.002) u.value = 0;

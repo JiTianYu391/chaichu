@@ -245,8 +245,11 @@ class Driver {
     return ok;
   }
   async finish() {
-    if (!(await this.toTruck())) throw new Error('没能走回皮卡');
-    await this.p.waitForSelector('.prompt:not([hidden])', { timeout: 5000 });
+    // 渲染很慢时松开按键前可能走过头，再走一次
+    for (let k = 0; ; k++) {
+      if (!(await this.toTruck())) throw new Error('没能走回皮卡');
+      try { await this.p.waitForSelector('.prompt:not([hidden])', { timeout: 6000 }); break; } catch (e) { if (k > 2) throw e; }
+    }
     if (this.touch) await this.p.tap('.prompt'); else await this.key('e');
     await sleep(200);
     if (await this.p.$('#finish-anyway')) await this.click('#finish-anyway');

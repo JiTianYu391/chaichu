@@ -10,13 +10,14 @@ import { unreadCount } from './levels/story';
 import { PIXEL_RATIO, type ReplayAngle, View } from './render/view';
 import { loadTextures } from './render/assets';
 import { dropSkyCache } from './render/sky';
-import { applySettlement, buyTool } from './save/apply';
+import { applySettlement, buyTool, endlessOpen, holdDeposit, releaseDeposit, reroll } from './save/apply';
+import { isEndless, offers } from './levels/endless';
 import { type SaveData, type Settings, exportSave, importSave } from './save/schema';
 import type { LoadStatus, SaveStore } from './save/store';
 import { button, h, icon } from './ui/dom';
 import { type Tab, type UiHost, dialog, mainMenu, openSettings, sandboxEnd, settlementScreen, terminal, totalStars, unlocked } from './ui/screens';
 
-const FULL: Record<ToolId, number> = { hammer: 4, breaker: 4, ball: 4, blast: 4, dozer: 4 };
+const FULL: Record<ToolId, number> = { hammer: 6, breaker: 6, ball: 6, blast: 6, dozer: 6 };
 
 export class App implements UiHost {
   play_: Play | null = null;
@@ -120,20 +121,24 @@ export class App implements UiHost {
     const L = levelById(id);
     if (!L) return;
     const s = this.save();
-    if (!sandbox && !unlocked(s, LEVELS.indexOf(L))) return;
+    if (!sandbox && (isEndless(id) ? !endlessOpen(s) || !(offers(s.endless.rank, s.endless.seed).includes(id) || s.endless.last.includes(id)) : !unlocked(s, LEVELS.indexOf(L)))) return;
+    if (!sandbox && L.deposit) {
+      if (s.money < L.deposit) { this.toast(`保证金要 ¥${L.deposit.toLocaleString('zh-CN')}，账上不够`); return; }
+      void this.store.update((x) => holdDeposit(x, id, L.deposit!) ?? x);
+    }
     this.snd.ui('click');
     this.leave();
     this.sandbox = sandbox;
     this.screen(null);
     if (this.backdrop) { this.backdrop.v.dispose(); this.backdrop.s.dispose(); this.backdrop = null; }
     const runId = `${id}-${Date.now().toString(36)}-${this.runSeq++}-${Math.floor(Math.random() * 1e6).toString(36)}`;
-    this.play_ = new Play(this.R, this.renderer, L, sandbox ? FULL : s.tools, runId, this.snd, {
+    this.play_ = new Play(this.R, this.renderer, L, sandbox ? FULL : L.ban ? { ...s.tools, ...Object.fromEntries(L.ban.map((t) => [t, 0])) } : s.tools, runId, this.snd, {
       settings: () => this.save().settings,
       pause: () => this.pause(),
       finish: () => this.askFinish(),
       tutorialDone: () => this.save().tutorialDone,
       skipTutorial: () => { void this.store.update((x) => ({ ...x, tutorialDone: true })); },
-    }, this.ui, { sandbox, found: s.found });
+    }, this.ui, { sandbox, found: s.endless.last.includes(id) ? [...s.found, ...L.items.map((i) => i.id)] : s.found });
     this.play_.view.resize();
     this.last = 0;
     if (!this.play_.input.touch) this.play_.input.requestLock();
@@ -148,11 +153,12 @@ export class App implements UiHost {
       this.closePause = dialog('暂停', [
         h('p', { class: 'from' }, `${p.level.name}${this.sandbox ? ' · 沙盒' : ''}`),
         h('p', { class: 'tipbox' }, h('b', null, '段姨批注'), p.level.tip),
+        !this.sandbox && p.level.deposit ? h('p', { class: 'from' }, `押着 ¥${p.level.deposit.toLocaleString('zh-CN')} 保证金，重来或放弃都不退。`) : '',
       ], [
         { text: '继续', cls: 'primary', id: 'resume', run: resume },
         { text: '重来', id: 'restart', run: () => this.play(p.level.id, this.sandbox) },
         { text: '设置', id: 'pause-settings', run: () => { this.closePause = null; openSettings(this, show); } },
-        { text: this.sandbox ? '回主菜单' : '放弃作业', cls: 'danger', id: 'quit', run: () => { this.closePause = null; if (this.sandbox) this.menu(); else this.terminal('jobs'); } },
+        { text: this.sandbox ? '回主菜单' : '放弃作业', cls: 'danger', id: 'quit', run: () => { this.closePause = null; if (this.sandbox) this.menu(); else { void this.store.update((x) => releaseDeposit(x, false)); this.terminal('jobs'); } } },
       ], resume);
     };
     show();
@@ -169,6 +175,14 @@ export class App implements UiHost {
     ], () => { p.setPaused(false); this.last = 0; });
   }
 
+  /** 付中介费换一批随机合同 */
+  reroll(): void {
+    let ok = false;
+    void this.store.update((s) => { const n = reroll(s); ok = !!n; return n ?? s; });
+    this.snd.ui(ok ? 'cash' : 'error');
+    if (ok) this.terminal('jobs');
+  }
+
   private finish(): void {
     const p = this.play_!;
     const r = p.end();
@@ -179,9 +193,9 @@ export class App implements UiHost {
       show = () => this.screen(sandboxEnd(L, r.demolished, { replay, again: () => this.play(L.id, true), home: () => this.menu() }));
     } else {
       const before = this.save();
-      const st = settle(L, r, (before.levels[L.id]?.stars ?? 0) > 0, before.found);
+      const st = settle(L, r, isEndless(L.id) ? before.endless.last.includes(L.id) : (before.levels[L.id]?.stars ?? 0) > 0, before.found);
       void this.store.update((s) => applySettlement(s, st, r.alarmTime));
-      show = () => this.screen(settlementScreen(L, st, this.save().money, { replay, again: () => this.play(L.id, false), home: () => this.terminal(unreadCount(this.save()) ? 'mail' : 'jobs'), news: unreadCount(this.save()) }));
+      show = () => this.screen(settlementScreen(L, st, this.save().money, { replay, again: () => this.play(L.id, false), home: () => this.terminal(unreadCount(this.save()) ? 'mail' : 'jobs'), news: unreadCount(this.save()), rank: isEndless(L.id) && this.save().endless.rank > before.endless.rank ? this.save().endless.rank : 0 }));
       for (let i = 0; i < st.stars; i++) setTimeout(() => this.snd.ui('star', i), 350 + i * 380);
       setTimeout(() => this.snd.ui(st.net > 0 ? 'cash' : 'error'), 200);
     }

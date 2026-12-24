@@ -30,8 +30,8 @@ export function viaduct(): Built {
     bp.connect(caps[s], seg[0], v3(x0 + 0.5, Y, z), v3(0, 1, 0), 0.6, 2, { t1: v3(1, 0, 0), cls: 'main:bearing' }); bp.connect(caps[s + 1], seg[1], v3(x1 - 0.5, Y, z), v3(0, 1, 0), 0.6, 2, { t1: v3(1, 0, 0), cls: 'main:bearing' });
   }
   grow(bp, 1.7);
-  block(bp, { x: -10, z: -19, w: 15, d: 7, floors: 2, h: 3.3, mat: 'brick', tint: 0xb98a68, group: 'tea' });
-  block(bp, { x: 22, z: -20, w: 11, d: 7, floors: 2, h: 3.2, mat: 'panel', tint: 0xd7d9d2, group: 'signal' });
+  block(bp, { x: -10, z: -27, w: 15, d: 7, floors: 2, h: 3.3, mat: 'brick', tint: 0xb98a68, group: 'tea' });
+  block(bp, { x: 22, z: -28, w: 11, d: 7, floors: 2, h: 3.2, mat: 'panel', tint: 0xd7d9d2, group: 'signal' });
   return { bp, key, minor: rails.slice(0, 3), targets: { pier: 0.3, joint: 0.4, bearing: 0.35, deck: 0.15, parapet: 0.1 } };
 }
 

@@ -2,6 +2,23 @@ import * as THREE from 'three';
 import type { V3 } from '../core/math';
 import { propMat } from './mats';
 
+/** 可平铺的团絮噪声，烟尘的轮廓与明暗都取自它 */
+function puffNoise(): THREE.DataTexture {
+  const N = 128, d = new Uint8Array(N * N), G: number[][] = [4, 8, 16].map((n) => Array.from({ length: n * n }, () => Math.random()));
+  const at = (g: number[], n: number, x: number, y: number): number => {
+    const i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j, a = u * u * (3 - 2 * u), b = v * v * (3 - 2 * v), q = (p: number, r: number): number => g[((r % n) * n) + (p % n)];
+    return (q(i, j) * (1 - a) + q(i + 1, j) * a) * (1 - b) + (q(i, j + 1) * (1 - a) + q(i + 1, j + 1) * a) * b;
+  };
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    let s = 0;
+    [4, 8, 16].forEach((n, k) => { const v = at(G[k], n, (x / N) * n, (y / N) * n); s += (k ? v : 1 - (v * 2 - 1) ** 2) * 0.42 ** k; }); // 低频取成一团团鼓包，高频只添毛边
+    d[y * N + x] = Math.min(255, (s / 1.6) * 300 - 30);
+  }
+  const t = new THREE.DataTexture(d, N, N, THREE.RedFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true;
+  return t;
+}
+
 /** 烟尘与火光：一个 Points 画烟尘（普通混合），一个画火光（叠加混合） */
 class Cloud {
   readonly points: THREE.Points;
@@ -19,7 +36,7 @@ class Cloud {
   drag = 1.6;
   lift = 0;
 
-  constructor(readonly cap: number, additive: boolean, uniforms: { uScale: { value: number }; uLight: { value: THREE.Color } }) {
+  constructor(readonly cap: number, additive: boolean, uniforms: Record<string, THREE.IUniform>) {
     this.pos = new Float32Array(cap * 3);
     this.col = new Float32Array(cap * 3);
     this.dat = new Float32Array(cap * 3);
@@ -36,19 +53,38 @@ class Cloud {
     const m = new THREE.ShaderMaterial({
       uniforms, transparent: true, depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
       vertexShader: /* glsl */ `
-        attribute vec3 aCol; attribute vec3 aDat; varying vec3 vC; varying vec2 vD; uniform float uScale;
+        attribute vec3 aCol; attribute vec3 aDat; varying vec3 vC; varying vec2 vD; varying vec3 vG; uniform float uScale;
         void main(){ vC = aCol; vD = aDat.yz; vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          gl_Position = projectionMatrix * mv; gl_PointSize = aDat.y <= 0.0 ? 0.0 : min(520.0, aDat.x * uScale / max(0.3, -mv.z)); }`,
-      fragmentShader: /* glsl */ `
-        varying vec3 vC; varying vec2 vD; uniform vec3 uLight;
+          float near = -mv.z, s = aDat.x;
+          ${additive ? '' : 'vD.x *= smoothstep(0.2, 0.6 + 0.3 * s, near);'}
+          // 片元离地高度 = 中心高度 + 屏幕偏移换回世界竖直方向，用来让烟尘贴地处渐隐，不留一刀切的边
+          vG = vec3(position.y / max(0.01, s), viewMatrix[1][0], viewMatrix[1][1]);
+          gl_Position = projectionMatrix * mv; gl_PointSize = aDat.y <= 0.0 ? 0.0 : min(1000.0, s * uScale / max(0.3, near)); }`,
+      fragmentShader: additive ? /* glsl */ `
+        varying vec3 vC; varying vec2 vD;
         void main(){
-          vec2 p = gl_PointCoord - 0.5; float s = vD.y * 6.283;
-          float d = length(p);
-          float a = atan(p.y, p.x);
+          vec2 p = gl_PointCoord - 0.5; float s = vD.y * 6.283, d = length(p), a = atan(p.y, p.x);
           float r = 0.42 + 0.045 * sin(a * 3.0 + s) + 0.03 * sin(a * 5.0 - s * 2.0);
-          float k = smoothstep(r, r * ${additive ? '0.15' : '0.45'}, d) * vD.x;
+          float k = smoothstep(r, r * 0.15, d) * vD.x;
           if (k < 0.004) discard;
-          ${additive ? 'vec3 c = vC / max(0.05, toneMappingExposure) * 0.9;' : 'vec3 c = vC * uLight * (0.86 + 0.28 * smoothstep(0.3, -0.4, p.y + p.x * 0.4));'}
+          gl_FragColor = vec4(vC / max(0.05, toneMappingExposure) * 0.9, k);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }` : /* glsl */ `
+        varying vec3 vC; varying vec2 vD; varying vec3 vG; uniform vec3 uAmb; uniform vec3 uSunC; uniform vec3 uSunV; uniform sampler2D uN;
+        void main(){
+          vec2 p = (gl_PointCoord - 0.5) * 2.0; p.y = -p.y; float d = length(p);
+          if (d > 1.0) discard;
+          vec2 o = vec2(vD.y * 7.3, vD.y * 3.1), q = p * 0.27 + o;
+          float n = texture2D(uN, q).r, m = texture2D(uN, q * 2.7 + 0.37).r, f = n * 0.62 + m * 0.38, body = 1.0 - d;
+          float k = smoothstep(0.02, 0.6, body + (f - 0.5) * 1.35 - 0.04) * smoothstep(0.0, 0.3, body) * vD.x;
+          k *= smoothstep(-0.02, 0.22, vG.x + 0.5 * (p.x * vG.y + p.y * vG.z));
+          if (k < 0.004) discard;
+          // 当成一团鼓起的球面打光，噪声梯度让表面翻卷
+          vec2 g = vec2(texture2D(uN, q + vec2(0.012, 0.0)).r - n, texture2D(uN, q + vec2(0.0, 0.012)).r - n);
+          vec3 N = normalize(vec3(p * 0.62 - g * 6.5, sqrt(max(0.05, 1.0 - d * d))));
+          float lit = clamp(dot(N, uSunV) * 0.55 + 0.45, 0.0, 1.0);
+          vec3 c = vC * (uAmb * (0.8 + 0.2 * N.y) + uSunC * lit * lit * (0.55 + 0.6 * f));
           gl_FragColor = vec4(c, k);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -169,23 +205,30 @@ const DUST: Record<string, number> = { brick: 0xc99a80, concrete: 0xcfcdc8, stee
 
 export class Effects {
   readonly group = new THREE.Group();
-  private scale = { uScale: { value: 800 }, uLight: { value: new THREE.Color(1, 1, 1) } };
+  private uni = { uScale: { value: 800 }, uAmb: { value: new THREE.Color(1, 1, 1) }, uSunC: { value: new THREE.Color(1, 1, 1) }, uSunV: { value: new THREE.Vector3(0, 1, 0) }, uN: { value: puffNoise() } };
   readonly dust: Cloud;
+  /** 大体量倒塌的滚滚尘云：单独一池，不会被零碎小尘挤掉 */
+  readonly billows: Cloud;
+  private quota = 0;
   readonly fire: Cloud;
   readonly bits: Bits;
   private lights: { l: THREE.PointLight; t: number }[] = [];
   private c = new THREE.Color();
   density: number;
 
-  constructor(q: 'low' | 'medium' | 'high', light: THREE.Color, private exposure: number) {
-    this.scale.uLight.value.copy(light);
+  /** scale：建筑体量，1 = 小楼，4 = 几千吨的大家伙 */
+  constructor(q: 'low' | 'medium' | 'high', ambient: THREE.Color, sun: THREE.Color, private sunDir: THREE.Vector3, private exposure: number, readonly scale = 1) {
+    this.uni.uAmb.value.copy(ambient);
+    this.uni.uSunC.value.copy(sun).multiplyScalar(0.34);
     this.density = q === 'high' ? 1 : q === 'medium' ? 0.65 : 0.35;
-    this.dust = new Cloud(q === 'high' ? 1600 : q === 'medium' ? 900 : 420, false, this.scale);
+    this.dust = new Cloud(q === 'high' ? 1600 : q === 'medium' ? 900 : 420, false, this.uni);
     this.dust.lift = 0.25;
-    this.fire = new Cloud(q === 'low' ? 160 : 360, true, this.scale);
+    this.billows = new Cloud(q === 'high' ? 420 : q === 'medium' ? 260 : 110, false, this.uni);
+    this.billows.drag = 0.5; this.billows.lift = 0.12;
+    this.fire = new Cloud(q === 'low' ? 160 : 360, true, this.uni);
     this.fire.drag = 2.6;
     this.bits = new Bits(q === 'high' ? 900 : q === 'medium' ? 500 : 220);
-    this.group.add(this.dust.points, this.fire.points, this.bits.mesh);
+    this.group.add(this.billows.points, this.dust.points, this.fire.points, this.bits.mesh);
     for (let i = 0; i < 3; i++) {
       const l = new THREE.PointLight(0xffa040, 0, 30, 1.6);
       this.group.add(l);
@@ -193,7 +236,7 @@ export class Effects {
     }
   }
 
-  setViewport(h: number, fov: number): void { this.scale.uScale.value = h / (2 * Math.tan((fov * Math.PI) / 360)); }
+  setViewport(h: number, fov: number): void { this.uni.uScale.value = h / (2 * Math.tan((fov * Math.PI) / 360)); }
 
   private n(x: number): number { const v = x * this.density; return Math.floor(v) + (Math.random() < v % 1 ? 1 : 0); }
 
@@ -208,6 +251,19 @@ export class Effects {
         rnd(1.2, 3) * (0.8 + size * 0.2), rnd(0.4, 0.8) * size, rnd(1.8, 3) * size, rnd(0.3, 0.55), c,
       );
     }
+  }
+
+  /** 一团大尘云：从 p 出发沿 out 向外翻滚。每秒数量有上限，倒得再乱也不会糊满屏幕 */
+  billow(p: V3, mat: string, out: V3, k = 1, thick = 1): void {
+    if (this.quota < 1) return;
+    this.quota--;
+    const G = this.scale * k, v = Math.sqrt(G), s0 = rnd(1.4, 2.4) * G, l = Math.hypot(out.x, out.z) || 1, sp = rnd(1.5, 6.5) * v;
+    this.c.setHex(DUST[mat] ?? DUST.concrete).multiplyScalar(rnd(0.82, 1.02));
+    this.billows.emit(
+      { x: p.x + rnd(-0.6, 0.6) * s0, y: Math.max(s0 * 0.35, p.y), z: p.z + rnd(-0.6, 0.6) * s0 },
+      { x: (out.x / l) * sp + rnd(-1.6, 1.6) * v, y: rnd(0.3, 2) * v, z: (out.z / l) * sp + rnd(-1.6, 1.6) * v },
+      rnd(4.5, 9) * G ** 0.35, s0, rnd(4, 7) * G, rnd(0.55, 0.85) * thick, this.c,
+    );
   }
 
   /** 贴地向外翻滚的尘浪 */
@@ -251,7 +307,10 @@ export class Effects {
     l.t = 1;
   }
 
-  update(dt: number): void {
+  update(dt: number, cam: THREE.Camera): void {
+    this.uni.uSunV.value.copy(this.sunDir).transformDirection(cam.matrixWorldInverse);
+    this.quota = Math.min(14, this.quota + dt * 64 * this.density);
+    this.billows.update(dt);
     this.dust.update(dt);
     this.fire.update(dt);
     this.bits.update(dt);
@@ -261,10 +320,11 @@ export class Effects {
     }
   }
 
-  clear(): void { this.dust.clear(); this.fire.clear(); this.bits.clear(); }
+  clear(): void { this.billows.clear(); this.dust.clear(); this.fire.clear(); this.bits.clear(); }
 
   dispose(): void {
-    for (const c of [this.dust, this.fire]) { c.points.geometry.dispose(); (c.points.material as THREE.Material).dispose(); }
+    this.uni.uN.value.dispose();
+    for (const c of [this.billows, this.dust, this.fire]) { c.points.geometry.dispose(); (c.points.material as THREE.Material).dispose(); }
     this.bits.mesh.geometry.dispose();
     (this.bits.mesh.material as THREE.Material).dispose();
     this.bits.mesh.dispose();

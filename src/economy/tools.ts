@@ -48,15 +48,28 @@ export const TOOL_IDS = Object.keys(TOOLS) as ToolId[];
 
 const at = <T>(a: readonly T[], lv: number): T => a[Math.max(0, Math.min(a.length - 1, lv - 1))];
 
-export const hammerStats = (lv: number) => ({ strength: at([0.24, 0.36, 0.5, 0.7, 1.0, 1.4], lv), radius: at([0.5, 0.55, 0.62, 0.7, 0.78, 0.88], lv), cooldown: 0.42 });
-export const breakerStats = (lv: number) => ({ dps: at([1.0, 1.5, 2.2, 3.2, 4.6, 6.5], lv), reach: at([6, 8.5, 11, 14, 18, 24], lv), costPerSec: 6 });
-export const ballStats = (lv: number) => ({ mass: at([1800, 2800, 4200, 6000, 9000, 13000], lv), radius: at([0.55, 0.65, 0.75, 0.85, 0.98, 1.1], lv), rope: at([7, 8.5, 10, 12, 14, 17], lv), costPerSwing: 90 });
-export const blastStats = (lv: number) => ({ slots: at([6, 10, 16, 26, 40, 64], lv), maxPower: at([1, 2, 3, 3, 4, 5], lv), costPerPower: 80 });
-export const dozerStats = (lv: number) => ({ mass: at([8000, 10000, 13000, 17000, 24000, 34000], lv), speed: at([5, 6, 7, 8.5, 9.2, 10], lv), costPerSec: 4 });
+/** 满级以后还能继续精修，每级多一点；只在无限合同开放后卖 */
+export const MAX_REFINE = 60;
+const over = (lv: number): number => Math.max(0, lv - MAX_LEVEL);
+const extra = (lv: number, k: number, cap: number): number => Math.min(cap, 1 + over(lv) * k);
+const REFINE: Record<ToolId, { price: number; text: (n: number) => string }> = {
+  hammer: { price: 30000, text: (n) => `力道 +${n * 6}%` },
+  breaker: { price: 55000, text: (n) => `凿击 +${n * 6}%` },
+  ball: { price: 60000, text: (n) => `球重 +${Math.min(n * 5, 80)}%` },
+  blast: { price: 90000, text: (n) => `${64 + n * 4} 个点位 · 威力 ${Math.min(9, 5 + Math.floor(n / 3))}` },
+  dozer: { price: 50000, text: (n) => `车重 +${Math.min(n * 5, 80)}%` },
+};
+export const refineText = (id: ToolId, lv: number): string => REFINE[id].text(over(lv));
 
-/** 下一步购买价；null 表示已满级 */
-export function nextPrice(id: ToolId, level: number): number | null {
+export const hammerStats = (lv: number) => ({ strength: at([0.24, 0.36, 0.5, 0.7, 1.0, 1.4], lv) * extra(lv, 0.06, 99), radius: at([0.5, 0.55, 0.62, 0.7, 0.78, 0.88], lv), cooldown: 0.42 });
+export const breakerStats = (lv: number) => ({ dps: at([1.0, 1.5, 2.2, 3.2, 4.6, 6.5], lv) * extra(lv, 0.06, 99), reach: at([6, 8.5, 11, 14, 18, 24], lv), costPerSec: 6 });
+export const ballStats = (lv: number) => ({ mass: at([1800, 2800, 4200, 6000, 9000, 13000], lv) * extra(lv, 0.05, 1.8), radius: at([0.55, 0.65, 0.75, 0.85, 0.98, 1.1], lv), rope: at([7, 8.5, 10, 12, 14, 17], lv), costPerSwing: 90 });
+export const blastStats = (lv: number) => ({ slots: at([6, 10, 16, 26, 40, 64], lv) + over(lv) * 4, maxPower: at([1, 2, 3, 3, 4, 5], lv) + Math.min(4, Math.floor(over(lv) / 3)), costPerPower: 80 });
+export const dozerStats = (lv: number) => ({ mass: at([8000, 10000, 13000, 17000, 24000, 34000], lv) * extra(lv, 0.05, 1.8), speed: at([5, 6, 7, 8.5, 9.2, 10], lv), costPerSec: 4 });
+
+/** 下一步购买价；null 表示已满级。refine = 满级后继续精修 */
+export function nextPrice(id: ToolId, level: number, refine = false): number | null {
   if (level <= 0) return TOOLS[id].price;
-  if (level >= MAX_LEVEL) return null;
+  if (level >= MAX_LEVEL) return refine && level < MAX_LEVEL + MAX_REFINE ? Math.round((REFINE[id].price * 1.16 ** over(level)) / 1000) * 1000 : null;
   return TOOLS[id].upgrades[level - 1];
 }

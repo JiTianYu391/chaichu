@@ -145,7 +145,7 @@ export function blastFurnace(): Built {
   // 热风炉
   for (const [i, z] of [-4.2, 4.2].entries()) { const s = shell(bp, { x: -11.5, z, N: 10, ys: steps(0, 12, 6), R: () => 1.7, t: 0.11, mat: 'steel', kind: 'tank', tint: (k) => (k === 5 ? 0x5f3d31 : 0x86533e), name: 'stove' }); lid(bp, s[5], -11.5, z, 1.75, 12, 0.5, 'steel', 0x5f3d31, 'stove'); if (i) s[0].forEach((id, k) => { if (Math.cos((TAU * (k + 0.5)) / 10) > 0) key.push(id); }); s.forEach((ring, k) => bp.decor.push({ kind: 'ladder', member: ring[5], x: -11.5 - 1.75, y: k * 2, z: z - 0.3, ry: -Math.PI / 2, sy: 2 })); }
   grow(bp, 2);
-  block(bp, { x: -6, z: 27, w: 18, d: 8, floors: 3, h: 3.4, mat: 'brick', tint: 0xb98566, group: 'museum' });
+  block(bp, { x: -6, z: 36, w: 18, d: 8, floors: 3, h: 3.4, mat: 'brick', tint: 0xb98566, group: 'museum' });
   return { bp, key, minor: [bp.members.findIndex((m) => m.kind === 'brace')], targets: { 'column-ground': 0.36, 'column-slab': 0.36, 'shaft-seam': 0.2, 'shaft-hoop': 0.2, 'shaft-lid': 0.25, uptake: 0.25, frame: 0.36, web: 0.3, deck: 0.3, skip: 0.35, 'stove-foot': 0.14, 'stove-seam': 0.14, 'stove-hoop': 0.14, 'stove-lid': 0.15 } };
 }
 
@@ -165,8 +165,8 @@ export function coolingTower(): Built {
   // 顶部加劲环、检修梯
   S[11].forEach((id, i) => { const a = (TAU * (i + 0.5)) / N; bp.decor.push({ kind: 'rail', member: id, x: Math.cos(a) * (R(H) + 0.1), y: H, z: Math.sin(a) * (R(H) + 0.1), ry: Math.PI / 2 - a, sx: 2 * R(H) * Math.tan(Math.PI / N) }); });
   grow(bp, 2.2);
-  block(bp, { x: -43, z: -5, w: 10, d: 18, floors: 3, h: 3.2, mat: 'brick', tint: 0xb7896d, group: 'pump' });
-  block(bp, { x: 43, z: -9, w: 9, d: 13, floors: 2, h: 3.6, mat: 'panel', tint: 0xcfd5d2, group: 'switch' });
+  block(bp, { x: -57, z: -5, w: 10, d: 18, floors: 3, h: 3.2, mat: 'brick', tint: 0xb7896d, group: 'pump' });
+  block(bp, { x: 56, z: -9, w: 9, d: 13, floors: 2, h: 3.6, mat: 'panel', tint: 0xcfd5d2, group: 'switch' });
   // 朝 +Z 一侧的柱子占整圈六成
   const key = legs.filter((_, i) => Math.sin((TAU * (Math.floor(i / 2) + 0.5)) / N) > -0.35);
   return { bp, key, minor: [legs[30]], targets: { 'ground-leg': 0.36, 'leg-top': 0.36, 'shell-seam': 0.2, 'shell-hoop': 0.2 } };

@@ -42,7 +42,7 @@ export const SKYLINE: LevelDef[] = [
     spawn: { pos: v3(12, 0, 27), yaw: 0.4 }, truck: { pos: v3(-9, 0, 31), yaw: 0.2 },
   },
   {
-    id: 'twins', name: '比翼双子楼', tag: '双子楼', client: '比翼业主委员会', theme: 'city', time: 'morning', radius: 35, homes: false,
+    id: 'twins', name: '比翼双子楼', tag: '双子楼', client: '比翼业主委员会', theme: 'city', time: 'morning', radius: 40, homes: false,
     brief: '两座十三层的楼中间吊着一条连廊，地基一边沉了四十公分，连廊快被扯断了。北面菜市场照常营业，西边那栋还住着人。',
     tip: '两座楼手拉着手。先倒的那座会拖着连廊去拽另一座，拽得动拽不动，看你留了多少柱子。',
     build: twins, fee: 42000, scrap: 0.25, alarm: 160, lateFee: 130, neighborCost: 36000,
@@ -56,9 +56,9 @@ export const SKYLINE: LevelDef[] = [
     spawn: { pos: v3(0, 0, 27), yaw: 0 }, truck: { pos: v3(18, 0, 29), yaw: 0.6 },
   },
   {
-    id: 'supertall', name: '云顶中心', tag: '超高层', client: '临汐市应急管理局', theme: 'city', time: 'dusk', radius: 46,
+    id: 'supertall', name: '云顶中心', tag: '超高层', client: '临汐市应急管理局', theme: 'city', time: 'dusk', radius: 50,
     brief: '连塔尖一百六十多米。混凝土标号造假，风一吹，顶楼的水杯会自己走。东西两边都是居民楼，只能原地往下坐。全市都看着。',
-    tip: '九根巨柱，两片核心墙。让中间比四周早断半秒，它会把自己收进去；四角早断，它就往外躺。',
+    tip: '九根巨柱，两片核心墙。让中间比四周早断一小会儿，零点二五秒最稳，它会把自己收进去；拖得越久越容易歪，四角早断就往外躺。',
     build: supertall, fee: 64000, scrap: 0.25, alarm: 200, lateFee: 200, neighborCost: 60000,
     goals: [{ type: 'demolish', min: 0.85, text: '拆除至少 85%' }, { type: 'neighbor', max: 0.12, text: '两侧居民楼损坏不超过 12%' }, { type: 'budget', max: 9000, text: '耗材预算 ¥9,000 以内' }],
     extras: [{ type: 'neighbor', max: 0.03, text: '居民楼损坏不超过 3%', reward: 9000 }, { type: 'evac', text: '警报后 200 秒内回到皮卡', reward: 6000 }],
@@ -109,13 +109,13 @@ export const FIRE_AND_IRON: LevelDef[] = [
     extras: [{ type: 'neighbor', max: 0.01, text: '博物馆几乎无损（≤1%）', reward: 6500 }, { type: 'steel', min: 1900, text: '回收钢材 1,900 吨以上', reward: 6500 }],
     items: [
       page(7, 'furnace', 0, 1.6, '炉缸底下，八根柱子中间', '炉子再热，也是坐在柱子上的。十年前那天夜里我在白礁，看见比这个热得多的东西，它也有柱子，也快断了。'),
-      { id: 'furnace-medal', name: '劳模奖章', value: 3600, pos: v3(-6, 0.25, 20.6), hint: '博物馆北墙根' },
+      { id: 'furnace-medal', name: '劳模奖章', value: 3600, pos: v3(-6, 0.25, 29.6), hint: '博物馆北墙根' },
       { id: 'furnace-iron', name: '最后一炉铁样', value: 4200, pos: v3(18, 0.25, -9), hint: '斜桥北侧' },
     ],
     spawn: { pos: v3(17, 0, 27), yaw: 0.5 }, truck: { pos: v3(26, 0, 33), yaw: 0.6 },
   },
   {
-    id: 'cooling', name: '热电厂冷却塔', tag: '冷却塔', client: '临汐热电', theme: 'plant', time: 'morning', radius: 52,
+    id: 'cooling', name: '热电厂冷却塔', tag: '冷却塔', client: '临汐热电', theme: 'plant', time: 'morning', radius: 56,
     brief: '七十九米高、底口六十六米宽的一只混凝土碗，壁厚只有六十几公分。东西两边的泵房和开关站正供着半个城的暖气。',
     tip: '四十八根人字柱托着薄壳。断掉半圈多一点，壳口会先扭成椭圆，然后整个往里卷。',
     build: coolingTower, fee: 68000, scrap: 0.25, alarm: 150, lateFee: 180, neighborCost: 60000,
@@ -124,7 +124,7 @@ export const FIRE_AND_IRON: LevelDef[] = [
     items: [
       page(8, 'cooling', 0, 0, '塔底水池正中，从柱子间走进去', '冷却塔是空的，里头只有风。第一次站进去的人都会抬头。你抬头了吗？——我现在每天抬头看的那只，不能让它倒。'),
       { id: 'cooling-fan', name: '检修铜钟', value: 4400, pos: v3(11, 0.25, -13), hint: '塔内北侧' },
-      { id: 'cooling-film', name: '一箱老胶片', value: 3800, pos: v3(36.4, 0.25, -0.6), hint: '开关站西南角外' },
+      { id: 'cooling-film', name: '一箱老胶片', value: 3800, pos: v3(49.4, 0.25, -0.6), hint: '开关站西南角外' },
     ],
     spawn: { pos: v3(6, 0, 45), yaw: 0.1 }, truck: { pos: v3(-22, 0, 48), yaw: -0.4 },
   },
@@ -148,7 +148,7 @@ export const FIRE_AND_IRON: LevelDef[] = [
 export const SPANS: LevelDef[] = [
   {
     id: 'viaduct', name: '环线高架旧桥', tag: '高架桥', client: '临汐市交通局', theme: 'city', time: 'overcast', radius: 44,
-    brief: '限高限重都拦不住超载车，箱梁里能听见钢筋响。今晚封路，明早通新桥。北面茶馆和信号楼离桥墩只有几步远。',
+    brief: '限高限重都拦不住超载车，箱梁里能听见钢筋响。今晚封路，明早通新桥。北面茶馆和信号楼离桥不到二十米。',
     tip: '每一跨都搭在两个墩上，断一个墩，两边的跨一起掉。墩子粗，桥面的接缝细。',
     build: viaduct, fee: 50000, scrap: 0.25, alarm: 170, lateFee: 180, neighborCost: 40000,
     goals: [{ type: 'demolish', min: 0.8, text: '拆除至少 80%' }, { type: 'neighbor', max: 0.1, text: '茶馆与信号楼损坏不超过 10%' }],
@@ -156,7 +156,7 @@ export const SPANS: LevelDef[] = [
     items: [
       page(10, 'viaduct', 0, 0, '第三、第四座桥墩之间', '桥是给人过的，过完了，桥就老了。白礁那条路上也有座桥，断了，我走水路进去的。'),
       { id: 'viaduct-sign', name: '通车纪念牌', value: 3600, pos: v3(-32, 0.25, 2.6), hint: '第一、第二座桥墩之间' },
-      { id: 'viaduct-tea', name: '茶馆寄存的紫砂壶', value: 4200, pos: v3(-1, 0.25, -13.8), hint: '茶馆东南角外' },
+      { id: 'viaduct-tea', name: '茶馆寄存的紫砂壶', value: 4200, pos: v3(-1, 0.25, -21.8), hint: '茶馆东南角外' },
     ],
     spawn: { pos: v3(6, 0, 32), yaw: 0 }, truck: { pos: v3(-18, 0, 36), yaw: -0.3 },
   },
@@ -239,7 +239,7 @@ export const RUINS: LevelDef[] = [
   {
     id: 'burnt', name: '火灾后的纺织厂', tag: '火场', client: '临汐市应急管理局', theme: 'ruin', time: 'noon', radius: 36,
     brief: '烧了一夜，中间两榀钢架软得像面条，随时会带着旁边的一起躺下。北边仓库里还有没烧的货，也还有人要领的工资。',
-    tip: '过火的钢只剩两三成力气。看受力图里最红的那几根，碰一下可能就全来了，先想好自己站哪儿。',
+    tip: '过火的钢只剩两三成力气。看受力图里最红的那几根，碰一下可能就全来了，先想好自己站哪儿。架子倒了，砖墙多半还立着，拿推土机去推。',
     build: burntWorks, fee: 62000, scrap: 0.25, alarm: 120, lateFee: 220, neighborCost: 45000,
     goals: [{ type: 'demolish', min: 0.85, text: '拆除至少 85%' }, { type: 'neighbor', max: 0.08, text: '仓库损坏不超过 8%' }],
     extras: [{ type: 'steel', min: 430, text: '回收钢材 430 吨以上', reward: 6000 }, { type: 'time', text: '警报后 120 秒内收工', reward: 7000 }],

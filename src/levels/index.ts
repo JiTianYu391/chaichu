@@ -1,6 +1,8 @@
 import type { V3 } from '../core/math';
 import { v3 } from '../core/math';
 import { type Built, brickHouse, chimney, garage, office, tower, waterTower } from './buildings';
+import type { ToolId } from '../economy/tools';
+import { endlessLevel } from './endless';
 import { FIRE_AND_IRON, RUINS, SKYLINE, SPANS } from './campaign';
 
 export type Goal = { text: string; reward?: number } & (
@@ -69,6 +71,17 @@ export interface LevelDef {
   water?: { cx: number; cz: number; hx: number; hz: number; sea?: boolean };
   /** 场地里的土坡（坝肩、桥头路堤、瓦砾堆）：人走不进去，碎块会被挡住 */
   mounds?: Mound[];
+  /** 以下只有随机合同会用到 */
+  /** 特殊条件的名字 */
+  twists?: string[];
+  /** 0 稳当活 1 正经活 2 硬骨头 */
+  grade?: number;
+  /** 开工押的履约保证金，没达标不退 */
+  deposit?: number;
+  /** 合同禁用的工具 */
+  ban?: ToolId[];
+  /** 构件耐打倍数，默认 1 */
+  tough?: number;
 }
 
 const TAKEOVER: LevelDef[] = [
@@ -152,7 +165,7 @@ const TAKEOVER: LevelDef[] = [
     id: 'chimney', name: '化工厂老烟囱', tag: '烟囱', client: '钱满仓', theme: 'works', time: 'dusk', radius: 23,
     brief: '检查组下周到，烟囱得先没。三面都是房子，东边那条空道是唯一的出路。别问为什么这么急。',
     tip: '在东侧底部开一个缺口，留住西侧的砖当“铰链”，烟囱会朝缺口方向躺下去。',
-    build: chimney, fee: 10500, alarm: 100, lateFee: 40, neighborCost: 9000,
+    build: () => chimney(), fee: 10500, alarm: 100, lateFee: 40, neighborCost: 9000,
     zone: { cx: 25, cz: 0, hx: 25, hz: 9 },
     goals: [
       { type: 'demolish', min: 0.85, text: '拆除至少 85%' },
@@ -204,7 +217,7 @@ export const CHAPTERS: Chapter[] = [
 ];
 export const LEVELS: LevelDef[] = CHAPTERS.flatMap((c) => c.levels);
 
-export const levelById = (id: string): LevelDef | undefined => LEVELS.find((l) => l.id === id);
+export const levelById = (id: string): LevelDef | undefined => LEVELS.find((l) => l.id === id) ?? endlessLevel(id);
 export const chapterOf = (id: string): number => CHAPTERS.findIndex((c) => c.levels.some((l) => l.id === id));
 const cluesOf = (ls: LevelDef[]): string[] => ls.flatMap((l) => l.items.filter((i) => i.clue).map((i) => i.id));
 /** 第一章的六件证据；其后各章是舅舅的笔记 */

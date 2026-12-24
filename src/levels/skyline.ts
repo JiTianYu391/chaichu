@@ -148,8 +148,8 @@ export function twins(): Built {
       if (yy < y) for (const z of [-2.4, 2.4]) { const p = bp.box('infill', 'glass', cx, y + 1.2, z, w - 0.05, 2.4, 0.1, { skin: 'curtain' }); bp.connect(s, p, v3(cx, y - 0.1, z), v3(0, 1, 0), w, 0.08, { t1: v3(1, 0, 0), k: 0.05 }); }
     }
   }
-  block(bp, { x: 0, z: -23, w: 22, d: 8, floors: 2, h: 3.4, mat: 'brick', tint: 0xc79a78, group: 'market' });
-  block(bp, { x: -31, z: 0, w: 8, d: 16, floors: 4, h: 3.1, mat: 'panel', tint: 0xb9c7d2, group: 'west' });
+  block(bp, { x: 0, z: -32, w: 22, d: 8, floors: 2, h: 3.4, mat: 'brick', tint: 0xc79a78, group: 'market' });
+  block(bp, { x: -40, z: 0, w: 8, d: 16, floors: 4, h: 3.1, mat: 'panel', tint: 0xb9c7d2, group: 'west' });
   return {
     bp, key: [...F[0].cols[0].flat(), ...F[1].cols[0][0]].slice(0, 10), minor: F[0].infill.slice(0, 5),
     targets: { 'column-ground': 0.36, 'column-column': 0.36, 'beam-column': 0.5, 'beam-beam': 0.4 }, fixed: { 'beam-slab': 0.1, bridge: 0.6, web: 1 },
@@ -181,8 +181,9 @@ export function supertall(): Built {
     prev = id; y += l;
   }
   grow(bp, 1.6);
-  block(bp, { x: -38, z: -3, w: 11, d: 20, floors: 6, h: 3.1, mat: 'brick', tint: 0xb98d6e, group: 'west' });
-  block(bp, { x: 38, z: -3, w: 11, d: 20, floors: 5, h: 3.1, mat: 'panel', tint: 0xc2cbd2, group: 'east' });
+  // 邻楼净距约 31 米：再近的话，塔笔直坐下去，滚出来的楼板也会把整栋撞塌，成败全看运气
+  block(bp, { x: -48, z: -3, w: 11, d: 20, floors: 6, h: 3.1, mat: 'brick', tint: 0xb98d6e, group: 'west' });
+  block(bp, { x: 48, z: -3, w: 11, d: 20, floors: 5, h: 3.1, mat: 'panel', tint: 0xc2cbd2, group: 'east' });
   return {
     bp, key: f.cols[0].flat(), minor: f.infill.slice(0, 6),
     targets: { 'column-ground': 0.4, 'column-column': 0.4, 'beam-column': 0.45, 'ground-wall': 0.4 }, fixed: { 'beam-slab': 0.12, core: 0.6, spire: 0.5 },
