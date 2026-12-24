@@ -13,6 +13,7 @@ import { type ToolView, View } from '../render/view';
 import { Hud, type HudAction, type HudHost, TOOL_ORDER } from '../ui/hud';
 import { Input, type InputHost } from './input';
 import { HAMMER_HEIGHT, HAMMER_REACH, PICK_REACH, Session } from './session';
+import { truckPath } from './guide';
 import { Tutorial } from './tutorial';
 
 /** 画质不改变物理：各档用同一个活动刚体上限，同样的打法得到同样的结果 */
@@ -171,10 +172,7 @@ export class Play implements HudHost, InputHost {
         break;
       case 'stress': this.view.stress = !this.view.stress; this.snd.ui('click'); this.tut?.stressed(); break;
       case 'slow': this.slow = !this.slow; this.autoSlow = 0; this.snd.ui('click'); break;
-      case 'finish': this.host.finish(); break;
-      case 'truck':
-        if (!s.sandbox && s.alarmTick >= 0) { this.hud.toast('警报已响，得自己跑回皮卡', 'warn'); this.snd.ui('error'); } else if (!s.driving) { s.toTruck(); this.snd.ui('back'); }
-        break;
+      case 'truck': this.setGuide(!this.guide); this.snd.ui('click'); break;
       case 'interact': this.interact(); break;
       case 'preview': this.view.preview(); this.snd.ui('click'); break;
       case 'detonate': this.detonate(); break;
@@ -284,6 +282,34 @@ export class Play implements HudHost, InputHost {
     if (best) this.removeCharge(best.id);
   }
 
+  /** 带路：地面箭头和屏幕路标指向皮卡 */
+  private setGuide(on: boolean): void {
+    this.guide = on;
+    this.guideT = 0;
+    if (!on) { this.path = []; this.view.guide(null); return; }
+    if (this.drone && !this.s.driving) { this.act('drone'); this.hud.toast('无人机收回来了，跟着地上的箭头走'); }
+  }
+  guide = false;
+  /** 当前路线，供画面与自动化验收读取 */
+  path: V3[] = [];
+  private guideT = 0;
+  private guided = false;
+  private updateGuide(): void {
+    const s = this.s;
+    // 达标后自动开始带路；警报快到点时也提醒往回走
+    if (!this.guided && (s.goalReached || (s.alarmTick >= 0 && !s.sandbox && s.alarmLeft < 25))) {
+      this.guided = true;
+      if (!this.guide) { this.guide = true; this.guideT = 0; }
+      if (!s.goalReached) this.hud.toast('时间不多了，跟着箭头回皮卡', 'warn');
+    }
+    if (!this.guide) return;
+    if (--this.guideT > 0) return;
+    this.guideT = 5;
+    if (s.nearTruck && !s.driving) { this.path = []; this.view.guide(null); return; }
+    this.path = truckPath(s.sim, s.driving && s.vehicle ? s.vehicle.body.p : s.player.pos, s.level.truck.pos);
+    this.view.guide(this.path);
+  }
+
   private interact(): void {
     const s = this.s;
     if (s.driving) { this.toggleDozer(); return; }
@@ -368,6 +394,8 @@ export class Play implements HudHost, InputHost {
     this.snd.loop('breaker', !!s.breaking && s.breaking.ticks > 20);
     this.snd.loop('engine', s.driving, s.vehicle ? Math.min(1, Math.abs(s.vehicle.speed) / 5 + 0.3) : 0);
     this.aimFeedback();
+    if (this.guide) this.hud.waypoint(s.nearTruck ? null : this.view.project(s.level.truck.pos, 2.4), Math.hypot(s.level.truck.pos.x - s.player.pos.x, s.level.truck.pos.z - s.player.pos.z), this.drone);
+    else this.hud.waypoint(null, 0, false);
 
     this.uiT += dt;
     if (this.uiT > 0.1) { this.uiT = 0; this.refreshUi(); }
@@ -398,12 +426,13 @@ export class Play implements HudHost, InputHost {
   refreshUi(): void {
     const s = this.s, i = this.input;
     this.hud.mode(this.firstPerson() && !s.driving, s.driving, i.touch, i.locked, this.firstPerson() && !i.touch && !i.locked && !i.lockFailed && !this.freeMouse);
-    this.hud.update(this.cur, { stress: this.view.stress, drone: this.drone, slow: this.slow, driving: s.driving });
+    this.hud.update(this.cur, { stress: this.view.stress, drone: this.drone, slow: this.slow, driving: s.driving, guide: this.guide });
     const it = this.nearItem();
+    this.updateGuide();
     if (s.driving) this.hud.setPrompt(null); // 右侧面板已有下车键
     else if (it) this.hud.setPrompt(`拿起 ${it.def.name}`, 'hand');
     else if (s.vehicle && !this.drone && dist(s.vehicle.body.p, s.player.pos) < 4) this.hud.setPrompt('开推土机', 'dozer');
-    else if (s.nearTruck && !this.drone && s.sim.metrics.demolished > 0.02) this.hud.setPrompt('收工离场', 'truck');
+    else if (s.nearTruck && s.sim.metrics.demolished > 0.02) this.hud.setPrompt('上车收工', 'truck', !this.drone); // 人站在车边放无人机也能收工
     else this.hud.setPrompt(null);
     const left = s.alarmLeft;
     if (s.alarmTick >= 0 && left > 0 && left < 10 && performance.now() - this.tickAt > 950) { this.tickAt = performance.now(); this.snd.ui('tick'); }

@@ -8,9 +8,13 @@ import type { Quality } from '../save/schema';
 import { type Charge, DT, type FxEvent, type Piece } from '../sim/simulation';
 import { Effects } from './particles';
 import { PieceRenderer } from './pieces';
-import { Breaker, Crane, chargeModel, disposeTree, dozerModel, hammerModel, label, ladderModel, pickup, remoteModel, sprayModel } from './props';
+import { chargeInHand, chargeModel, dozerModel, hammerModel, itemModel, ladderModel, pickup, remoteModel, sprayModel } from './models';
+import { DecorRenderer, autoDecor, placedDecor } from './decor';
+import { Breaker, Crane, disposeTree, label } from './props';
 import { Recorder } from './recorder';
-import { type Mood, buildScenery } from './scenery';
+import { buildScenery } from './scenery';
+import { aces, propMat, setMatQuality } from './mats';
+import { CloudSky } from './sky';
 
 export type ToolView = 'hammer' | 'breaker' | 'ball' | 'blast' | 'dozer' | 'spray' | 'none';
 export type CamMode = 'fp' | 'drone' | 'chase' | 'orbit';
@@ -24,29 +28,14 @@ export const PIXEL_RATIO = { low: 1, medium: 1.5, high: 2 } as const;
 const _p = { x: 0, y: 0, z: 0 };
 const _q = { x: 0, y: 0, z: 0, w: 1 };
 
-function itemModel(id: string, clue: boolean): THREE.Group {
-  const g = new THREE.Group();
-  const add = (w: number, h: number, d: number, c: number, x = 0, y = 0, z = 0): void => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ color: c, emissive: new THREE.Color(c).multiplyScalar(0.25) }));
-    m.position.set(x, y, z);
-    m.castShadow = true;
-    g.add(m);
-  };
-  if (/box|safe|sample/.test(id)) { const c = id.includes('safe') ? 0x55606a : id.includes('sample') ? 0x3f9fc0 : 0xa35f3c; add(0.42, 0.28, 0.3, c, 0, -0.04); add(0.44, 0.06, 0.32, 0x3a3d41, 0, 0.1); add(0.08, 0.08, 0.04, 0xf2c94c, 0, 0, 0.16); }
-  else if (/log|ledger/.test(id)) { add(0.3, 0.07, 0.38, 0x355f8a, 0, -0.1); add(0.27, 0.05, 0.35, 0xf5efdf, 0.01, -0.1, 0.01); add(0.3, 0.02, 0.38, 0x355f8a, 0, -0.06); }
-  else if (/vase|statue|wine/.test(id)) { const c = id.includes('vase') ? 0x4f8fd0 : id.includes('wine') ? 0x8a2f3f : 0xf0bf3a; add(0.24, 0.1, 0.24, c, 0, -0.15); add(0.3, 0.2, 0.3, c, 0, 0); add(0.14, 0.16, 0.14, c, 0, 0.18); }
-  else { add(0.36, 0.22, 0.24, clue ? 0x3a4650 : 0xc9853e, 0, -0.05); add(0.1, 0.1, 0.04, 0xe8e2d0, -0.08, -0.03, 0.13); add(0.02, 0.24, 0.02, 0xd8d8d8, 0.13, 0.16); }
-  return g;
-}
-
 /** 一次作业的画面：把 Session 的状态画出来，并负责录像回放 */
 export class View {
   readonly scene = new THREE.Scene();
-  readonly cam = new THREE.PerspectiveCamera(70, 1, 0.1, 420);
+  readonly cam = new THREE.PerspectiveCamera(70, 1, 0.1, 1800);
   readonly pieces: PieceRenderer;
   readonly fx: Effects;
   readonly rec: Recorder;
-  readonly mood: Mood;
+  readonly sky: CloudSky;
   mode: CamMode = 'fp';
   /** 无人机：环绕目标点 */
   drone = { t: new THREE.Vector3(0, 4, 0), yaw: 0.6, pitch: 0.5, dist: 32 };
@@ -57,6 +46,7 @@ export class View {
   tool: ToolView = 'hammer';
   replay: { t: number; from: number; to: number; speed: number; angle: ReplayAngle; paused: boolean; ei: number } | null = null;
 
+  private decor: DecorRenderer;
   private sun: THREE.DirectionalLight;
   private shown = 0;
   private moving = new Set<number>();
@@ -89,15 +79,27 @@ export class View {
   private reveal: ReturnType<typeof buildScenery>['reveal'];
 
   constructor(private renderer: THREE.WebGLRenderer, readonly s: Session, readonly quality: Quality, rec?: Recorder) {
-    this.pieces = new PieceRenderer(this.scene, Math.max(600, s.sim.pieces.length + 400));
-    const sc = buildScenery(s.level, this.pieces.uniforms, quality);
-    this.mood = sc.mood;
+    setMatQuality(quality);
+    this.pieces = new PieceRenderer(this.scene, Math.max(600, s.sim.pieces.length + 400), quality);
+    const sc = buildScenery(s.level, this.pieces.uniforms);
     this.reveal = sc.reveal;
-    this.sun = sc.sun;
     this.scene.add(sc.group);
-    this.scene.fog = new THREE.Fog(sc.mood.horizon, sc.mood.fogNear, sc.mood.fogFar);
+    // 天空、太阳、雾、环境光都来自同一套大气计算
+    const sky = (this.sky = new CloudSky(renderer, s.level.time, quality));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = sky.p.exposure;
+    this.scene.add(sky.mesh);
+    this.scene.environment = sky.env;
+    const top = Math.max(sky.sunColor.r, sky.sunColor.g, sky.sunColor.b, 1e-3);
+    this.sun = new THREE.DirectionalLight(sky.sunColor.clone().multiplyScalar(1 / top), top);
+    // 太阳贴着地平线时影子会拉到看不清，照明角度不低于 17 度
+    const y = Math.max(0.3, sky.sun.y), h = Math.sqrt(1 - y * y) / Math.hypot(sky.sun.x, sky.sun.z);
+    this.sun.position.set(sky.sun.x * h, y, sky.sun.z * h).multiplyScalar(90);
+    this.scene.add(this.sun, this.sun.target);
+    if (quality === 'low') this.scene.add(new THREE.HemisphereLight(sky.ambient, sky.ambient.clone().multiplyScalar(0.45), Math.PI));
+    this.scene.fog = new THREE.FogExp2(aces(sky.fog, sky.p.exposure).getHex(), 0.0016 + 0.0012 * sky.p.haze);
     this.setupShadow();
-    this.fx = new Effects(quality);
+    this.fx = new Effects(quality, sky.ambient.clone().add(sky.sunColor.clone().multiplyScalar(0.2)), sky.p.exposure);
     this.scene.add(this.fx.group);
     this.rec = rec ?? new Recorder(s.sim);
 
@@ -110,19 +112,19 @@ export class View {
     this.truckTag.position.set(t.pos.x, 3.1, t.pos.z);
     this.scene.add(this.truckTag);
 
-    this.outline = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95, depthTest: false }));
+    this.outline = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicMaterial({ toneMapped: false, fog: false, color: 0xffffff, transparent: true, opacity: 0.95, depthTest: false }));
     this.outline.visible = false;
     this.outline.renderOrder = 15;
-    this.cursor = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.22, 24), new THREE.MeshBasicMaterial({ color: 0xffc21a, depthTest: false, transparent: true, side: THREE.DoubleSide }));
+    this.cursor = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.22, 24), new THREE.MeshBasicMaterial({ color: 0xffc21a, depthTest: false, transparent: true, toneMapped: false, fog: false, side: THREE.DoubleSide }));
     this.cursor.visible = false;
     this.cursor.renderOrder = 16;
-    this.arc = new THREE.Line(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(33 * 3), 3)), new THREE.LineDashedMaterial({ color: 0xffc21a, dashSize: 0.4, gapSize: 0.25, depthTest: false, transparent: true }));
+    this.arc = new THREE.Line(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(33 * 3), 3)), new THREE.LineDashedMaterial({ toneMapped: false, fog: false, color: 0xffc21a, dashSize: 0.4, gapSize: 0.25, depthTest: false, transparent: true }));
     this.arc.visible = false;
     this.arc.frustumCulled = false;
     this.arc.renderOrder = 14;
     this.scene.add(this.outline, this.cursor, this.arc);
 
-    this.marks = new THREE.InstancedMesh(new THREE.CircleGeometry(0.11, 8), new THREE.MeshBasicMaterial({ color: 0xff5a1f, polygonOffset: true, polygonOffsetFactor: -2, side: THREE.DoubleSide }), 400);
+    this.marks = new THREE.InstancedMesh(new THREE.CircleGeometry(0.11, 8), new THREE.MeshBasicMaterial({ color: 0xff5a1f, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2, side: THREE.DoubleSide }), 400);
     this.marks.count = 0;
     this.marks.frustumCulled = false;
     this.scene.add(this.marks);
@@ -135,7 +137,7 @@ export class View {
       this.scene.add(g);
     }
     for (const i of s.items) {
-      const g = itemModel(i.def.id, !!i.def.clue);
+      const g = itemModel(i.def.id);
       this.items.push(g);
       const tag = label('？', i.def.clue ? '#2f7fb8' : '#c98a1a', '#fff', 64);
       tag.scale.setScalar(0.36);
@@ -163,7 +165,7 @@ export class View {
       g.rotation.set(rx, ry, rz);
       g.scale.setScalar(k === 'hammer' ? 0.32 : 0.36);
       g.visible = false;
-      g.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.MeshLambertMaterial | undefined; if (m?.isMeshLambertMaterial) { m.fog = false; } });
+      g.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.MeshLambertMaterial | undefined; if (m && 'fog' in m) m.fog = false; });
       this.vm[k] = g;
       this.vmRoot.add(g);
     };
@@ -171,11 +173,14 @@ export class View {
     mk('breaker', remoteModel(0x7fd0ff), 0.13, -0.17, -0.36, 0.75, 0.15, 0);
     mk('ball', remoteModel(0xffc64a), 0.13, -0.17, -0.36, 0.75, 0.15, 0);
     mk('dozer', remoteModel(0x9be07a), 0.13, -0.17, -0.36, 0.75, 0.15, 0);
-    mk('blast', chargeModel(), 0.14, -0.16, -0.36, 0.3, -0.35, 0.06);
+    mk('blast', chargeInHand(), 0.14, -0.16, -0.36, 0.3, -0.35, 0.06);
     mk('spray', sprayModel(), 0.15, -0.17, -0.36, 0.1, 0, -0.15);
     this.cam.add(this.vmRoot);
     this.scene.add(this.cam);
 
+    const seed = [...s.level.id].reduce((a, c) => a * 31 + c.charCodeAt(0), 7);
+    this.pieces.decor = this.decor = new DecorRenderer([...autoDecor(s.sim, seed, { homes: s.level.homes }), ...placedDecor(s.sim, s.decor)]);
+    this.scene.add(this.decor.group);
     this.addNew();
     this.drone.dist = clamp(14 + s.sim.height0 * 1.5, 24, 62);
     this.drone.t.y = Math.min(s.sim.height0 * 0.42, 13);
@@ -258,7 +263,7 @@ export class View {
     const ps = this.s.sim.pieces;
     for (; this.shown < ps.length; this.shown++) {
       const pc = ps[this.shown];
-      this.pieces.add(pc);
+      this.pieces.add(pc, this.s.sim.piecePos(pc), this.s.sim.pieceRot(pc));
       if (pc.dead >= 0) this.pieces.hide(pc.id); else this.pieces.setPose(pc.id, this.s.sim.piecePos(pc), this.s.sim.pieceRot(pc));
     }
     if (ps.length > this.deadSeen.length) { const n = new Uint8Array(ps.length * 2); n.set(this.deadSeen); this.deadSeen = n; }
@@ -296,6 +301,7 @@ export class View {
     for (const pc of sim.pieces) {
       if (pc.dead < 0 || this.deadSeen[pc.id]) continue;
       this.deadSeen[pc.id] = 1;
+      this.decor.shed(pc.id, pc.body.lv);
       if (pc.replaced || pc.member) this.pieces.hide(pc.id);
       else this.dying.push({ pc, t: 0.35 });
     }
@@ -353,8 +359,50 @@ export class View {
       tag.position.set(p.x, p.y + 0.65 + Math.sin(this.time * 3 + k) * 0.06, p.z);
     });
 
+    this.syncTrail();
     this.syncCharges();
     this.syncMarks();
+  }
+
+  /** 地面引导箭头：沿路线排开，朝皮卡流动 */
+  private trail: THREE.InstancedMesh | null = null;
+  private trailPath: V3[] = [];
+  guide(path: V3[] | null): void { this.trailPath = path ?? []; }
+  private syncTrail(): void {
+    const P = this.trailPath;
+    if (P.length < 2 && !this.trail) return;
+    if (!this.trail) {
+      const s = new THREE.Shape();
+      [[-0.42, -0.3], [0, 0.12], [0.42, -0.3], [0.42, 0], [0, 0.42], [-0.42, 0]].forEach(([x, y], i) => (i ? s.lineTo(x, y) : s.moveTo(x, y)));
+      this.trail = new THREE.InstancedMesh(new THREE.ShapeGeometry(s).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffc21a, transparent: true, opacity: 0.85, toneMapped: false, fog: false, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }), 40);
+      this.trail.frustumCulled = false;
+      this.scene.add(this.trail);
+    }
+    const o = new THREE.Object3D(), step = 1.8;
+    let n = 0, at = step * ((this.time * 1.4) % 1), base = 0;
+    for (let i = 0; i + 1 < P.length && n < 40; i++) {
+      const a = P[i], b = P[i + 1], l = Math.hypot(b.x - a.x, b.z - a.z);
+      for (; at < base + l && n < 40; at += step) {
+        if (at < 1.2) continue;
+        const t = (at - base) / l;
+        o.position.set(a.x + (b.x - a.x) * t, 0.09, a.z + (b.z - a.z) * t);
+        o.rotation.y = Math.atan2(a.x - b.x, a.z - b.z);
+        o.scale.setScalar(Math.min(1, (at - 1.2) / 1.5));
+        o.updateMatrix();
+        this.trail.setMatrixAt(n++, o.matrix);
+      }
+      base += l;
+    }
+    this.trail.count = n;
+    this.trail.visible = n > 0 && !this.replay;
+    this.trail.instanceMatrix.needsUpdate = true;
+  }
+  /** 世界坐标 → 屏幕 -1..1 */
+  project(p: V3, up = 0): { x: number; y: number; behind: boolean } {
+    const c = new THREE.Vector3(p.x, p.y + up, p.z).applyMatrix4(this.cam.matrixWorldInverse);
+    const behind = c.z > -0.1;
+    c.applyMatrix4(this.cam.projectionMatrix);
+    return { x: behind ? -c.x : c.x, y: behind ? -c.y : c.y, behind };
   }
 
   private syncCharges(): void {
@@ -507,10 +555,12 @@ export class View {
     if (s.collapseTick < 0 && s.lastActive === 0) return false;
     const from = Math.max(0, (s.collapseTick < 0 ? 0 : s.collapseTick) - 90);
     const to = Math.min(s.sim.tick, Math.max(from + 240, Math.min(s.lastActive + 40, from + 1500)));
+    this.decor.setReplay(true);
     this.replay = { t: from, from, to, speed: 1, angle: 'orbit', paused: false, ei: 0 };
     this.fx.clear();
     this.aim(null);
     this.arc.visible = false;
+    if (this.trail) this.trail.visible = false;
     this.crane.group.visible = false;
     this.breaker.reset();
     for (const e of this.charges.values()) { e.g.visible = false; e.tag.visible = false; }
@@ -547,7 +597,7 @@ export class View {
   onReplayEvent: ((e: FxEvent) => void) | null = null;
   private rball: THREE.Mesh | null = null;
   private replayBall(pc: Piece, p: V3, q: { x: number; y: number; z: number; w: number }): void {
-    if (!this.rball) { this.rball = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 2), new THREE.MeshLambertMaterial({ color: 0x3d4247, flatShading: true })); this.rball.castShadow = true; this.scene.add(this.rball); }
+    if (!this.rball) { this.rball = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 18), propMat(0x4a4d50, { tex: 'steel', rust: 0.6, rough: 0.5, metal: 0.6 })); this.rball.castShadow = true; this.scene.add(this.rball); }
     this.rball.visible = true;
     this.rball.position.set(p.x, p.y, p.z);
     this.rball.quaternion.set(q.x, q.y, q.z, q.w);
@@ -558,6 +608,7 @@ export class View {
   stopReplay(): void {
     if (!this.replay) return;
     this.replay = null;
+    this.decor.setReplay(false);
     this.fx.clear();
     if (this.rball) this.rball.visible = false;
     for (const pc of this.s.sim.pieces) {
@@ -572,6 +623,7 @@ export class View {
     if (this.previewT >= 0) this.previewT += dt;
     if (this.replay) this.stepReplay(dt);
     else { this.syncPieces(alpha, fxDt); this.syncProps(alpha, dt); }
+    if (!this.replay && this.decor.step(fxDt)) this.pieces.moved = true;
     this.camera(alpha, dt);
     this.fx.update(this.replay ? (this.replay.paused ? 0 : dt * this.replay.speed) : fxDt);
     const u = this.pieces.uniforms.uStress;
@@ -579,6 +631,7 @@ export class View {
     if (u.value < 0.002) u.value = 0;
     if (this.frames % 4 === 0) this.pieces.refreshData();
     if (this.pieces.moved && this.frames % SHADOW_EVERY[this.quality] === 0) { this.renderer.shadowMap.needsUpdate = true; this.pieces.moved = false; }
+    if (this.sky.update(dt)) this.scene.environment = this.sky.env;
     this.renderer.render(this.scene, this.cam);
   }
 
@@ -592,7 +645,10 @@ export class View {
 
   dispose(): void {
     this.pieces.dispose();
+    this.decor.dispose();
     this.fx.dispose();
+    this.scene.remove(this.sky.mesh);
+    this.sky.dispose();
     disposeTree(this.scene);
     this.marks.dispose();
   }

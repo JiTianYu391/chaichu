@@ -28,6 +28,10 @@ async function boot(): Promise<void> {
   const [{ SaveStore }, { App }] = await Promise.all([import('./save/store'), import('./app')]);
   const store = new SaveStore();
   const status = await store.load();
+  step('正在装车：材质');
+  const { loadTextures } = await import('./render/assets');
+  // 网络慢就先开门营业，贴图到了自动换上
+  await Promise.race([loadTextures(store.data.settings.quality), new Promise((r) => setTimeout(r, 9000))]);
   const app = new App(RAPIER, renderer, store, status, ui);
   load.remove();
   if (new URLSearchParams(location.search).has('e2e')) (window as unknown as { __game: unknown }).__game = { app, THREE };

@@ -12,7 +12,7 @@ export const BUILDINGS: Record<string, () => Built> = {
 
 export function makeSim(name: string): { sim: Simulation; built: Built } {
   const built = BUILDINGS[name]();
-  return { sim: new Simulation(RAPIER, built.bp, { targets: built.targets, fixed: built.fixed }), built };
+  return { sim: new Simulation(RAPIER, built.bp, { targets: built.targets, fixed: built.fixed, wear: built.wear }), built };
 }
 
 export function run(sim: Simulation, secs: number): void {

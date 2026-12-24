@@ -6,7 +6,7 @@ import type { Charge } from '../sim/simulation';
 import { button, h, icon, money } from './dom';
 
 export type HudAction =
-  | 'pause' | 'drone' | 'stress' | 'slow' | 'finish' | 'truck' | 'interact' | 'preview' | 'detonate' | 'undo' | 'clear'
+  | 'pause' | 'drone' | 'stress' | 'slow' | 'truck' | 'interact' | 'preview' | 'detonate' | 'undo' | 'clear'
   | 'ballSwing' | 'ballRelease' | 'ballRemove' | 'dozer';
 
 export interface HudHost {
@@ -62,8 +62,10 @@ export class Hud {
   private keysEl: HTMLElement;
   private toggles: Record<'drone' | 'stress' | 'slow', HTMLButtonElement>;
   private useBtn: HTMLButtonElement;
-  private finishBtn: HTMLButtonElement;
   private truckBtn: HTMLButtonElement;
+  private way: HTMLElement;
+  private wayArrow: HTMLElement;
+  private wayText: HTMLElement;
   private coach: HTMLElement;
   private legend: HTMLElement;
   private lockTip: HTMLElement;
@@ -124,13 +126,15 @@ export class Hud {
     jump.addEventListener('pointerdown', (e) => { e.preventDefault(); host.jump(true); });
     for (const k of ['pointerup', 'pointercancel', 'pointerleave']) jump.addEventListener(k, () => host.jump(false));
 
-    this.finishBtn = button('收工结算', () => host.act('finish'), { icon: 'check', cls: 'finish', id: 'finish' });
-    this.truckBtn = button('回皮卡', () => host.act('truck'), { icon: 'truck', cls: 'ghost', title: '回到皮卡旁（R，仅规划阶段）' });
+    this.truckBtn = button('回皮卡', () => host.act('truck'), { icon: 'truck', cls: 'ghost', title: '指路回皮卡，上车收工（R）', id: 'to-truck' });
+    this.wayArrow = h('i');
+    this.wayText = h('span');
+    this.way = h('div', { class: 'way', hidden: true }, this.wayArrow, icon('truck'), this.wayText);
 
     this.root = h('div', { class: 'hud' },
       h('div', { class: 'leftcol' }, card, this.coach),
-      h('div', { class: 'topright' }, h('div', { class: 'togs' }, this.toggles.stress, this.toggles.drone, this.toggles.slow, h('button', { class: 'tog', type: 'button', title: '暂停（Esc）', 'aria-label': '暂停', id: 'pause', onclick: () => host.act('pause') }, icon('pause'))), h('div', { class: 'jobacts' }, this.truckBtn, this.finishBtn), this.legend),
-      this.timer, this.toasts, this.cross, this.info, this.lockTip,
+      h('div', { class: 'topright' }, h('div', { class: 'togs' }, this.toggles.stress, this.toggles.drone, this.toggles.slow, h('button', { class: 'tog', type: 'button', title: '暂停（Esc）', 'aria-label': '暂停', id: 'pause', onclick: () => host.act('pause') }, icon('pause'))), h('div', { class: 'jobacts' }, this.truckBtn), this.legend),
+      this.way, this.timer, this.toasts, this.cross, this.info, this.lockTip,
       h('div', { class: 'bottom' }, bar), this.panel, this.prompt,
       this.keysEl, this.stick, h('div', { class: 'pads' }, jump, this.useBtn));
     parent.append(this.root);
@@ -183,12 +187,29 @@ export class Hud {
     if (this.keysEl.dataset.sig !== sig) { this.keysEl.dataset.sig = sig; this.keysEl.replaceChildren(...k.map(([a, b]) => h('span', null, h('kbd', null, a), b))); }
   }
 
-  setPrompt(text: string | null, ic = 'hand'): void {
+  /** 屏幕路标：目标在画面外时贴着边缘，箭头指过去。at 为 -1..1 的屏幕坐标 */
+  waypoint(at: { x: number; y: number; behind: boolean } | null, dist: number, drone: boolean): void {
+    this.way.hidden = !at;
+    if (!at) return;
+    const W = this.root.clientWidth, H = this.root.clientHeight;
+    let x = at.x, y = at.y;
+    if (at.behind) y = -Math.abs(y) - 1;
+    const top = 150 / H, mx = 1 - 74 / W, my = 1 - 2 * Math.max(top, 0.2);
+    const out = at.behind || Math.abs(x) > mx || y > my || y < -0.45;
+    if (out) { const k = Math.max(Math.abs(x) / mx, y > 0 ? y / my : -y / 0.45, 1e-3); x /= k; y /= k; }
+    this.way.style.transform = `translate(-50%, -50%) translate(${(((x + 1) / 2) * W).toFixed(1)}px, ${(((1 - y) / 2) * H).toFixed(1)}px)`;
+    this.wayArrow.style.transform = out ? `rotate(${Math.atan2(x * W, y * H).toFixed(3)}rad)` : 'rotate(3.1416rad)';
+    const t = drone ? `皮卡 ${Math.round(dist)} 米 · 先收回无人机` : `皮卡 ${Math.round(dist)} 米`;
+    if (this.wayText.textContent !== t) this.wayText.textContent = t;
+  }
+
+  setPrompt(text: string | null, ic = 'hand', key = true): void {
     this.prompt.hidden = !text;
+    this.prompt.classList.toggle('nokey', !key);
     if (text && this.prompt.dataset.t !== text) { this.prompt.dataset.t = text; this.prompt.replaceChildren(icon(ic), h('span', null, text), h('kbd', null, 'E')); }
   }
 
-  update(tool: ToolView, st: { stress: boolean; drone: boolean; slow: boolean; driving: boolean }): void {
+  update(tool: ToolView, st: { stress: boolean; drone: boolean; slow: boolean; driving: boolean; guide: boolean }): void {
     const s = this.s, m = s.sim.metrics;
     for (const k of ['stress', 'drone', 'slow'] as const) { this.toggles[k].classList.toggle('on', st[k]); this.toggles[k].setAttribute('aria-pressed', String(st[k])); }
     this.legend.hidden = !st.stress;
@@ -206,7 +227,6 @@ export class Hud {
         e.li.classList.toggle('bad', !c.ok && (e.g.type === 'neighbor' || e.g.type === 'budget' || (e.g.type === 'time' && s.alarmTick >= 0)));
       }
       this.cost.textContent = `耗材 ${money(s.consumables)}`;
-      this.finishBtn.classList.toggle('ready', s.goalReached);
     } else this.cost.textContent = '不计费 · 无奖励';
     // 计时
     const T = this.timer;
@@ -219,7 +239,8 @@ export class Hud {
       this.timerText.textContent = `${left < 0 ? '+' : ''}${Math.floor(v / 60)}:${String(Math.floor(v % 60)).padStart(2, '0')}`;
       this.timerSub.textContent = left < 0 ? `超时罚款 ${money(-Math.min(-left * s.level.lateFee, s.level.fee * 0.5))}` : '巡查队到场倒计时';
     }
-    this.truckBtn.disabled = !(s.sandbox || s.alarmTick < 0) || st.driving;
+    this.truckBtn.classList.toggle('on', st.guide);
+    this.truckBtn.setAttribute('aria-pressed', String(st.guide));
     this.toolPanel(tool, st.driving);
   }
 

@@ -172,6 +172,8 @@ export interface SimOptions {
   targets?: Record<string, number>;
   /** 直接指定强度系数、不参与校准的分组（如箍筋、斜撑等构造连接） */
   fixed?: Record<string, number>;
+  /** 开工前就有的损伤（构件下标 → 0..1）：强度按完好时设计，随后才削弱 */
+  wear?: Record<number, number>;
   groundHalf?: number;
 }
 
@@ -277,6 +279,7 @@ export class Simulation {
       this.systems.push({ group: g, ids, load: null, jointIds: [], topoDirty: true, stiffDirty: false, extDirty: false, cooldown: 0, body: null, settled: false });
     }
     this.calibrate(opt.targets ?? {}, opt.fixed ?? {});
+    for (const [i, w] of Object.entries(opt.wear ?? {})) this.members[Number(i)].integrity = clamp(1 - w, 0.1, 1);
     for (const m of this.members) if (m.def.group === 'main') this.metrics.total += m.mass;
     this.world.step(this.events);
     this.updateMetrics();

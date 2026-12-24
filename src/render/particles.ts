@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { V3 } from '../core/math';
+import { propMat } from './mats';
 
 /** 烟尘与火光：一个 Points 画烟尘（普通混合），一个画火光（叠加混合） */
 class Cloud {
@@ -18,7 +19,7 @@ class Cloud {
   drag = 1.6;
   lift = 0;
 
-  constructor(readonly cap: number, additive: boolean, uniforms: { uScale: { value: number } }) {
+  constructor(readonly cap: number, additive: boolean, uniforms: { uScale: { value: number }; uLight: { value: THREE.Color } }) {
     this.pos = new Float32Array(cap * 3);
     this.col = new Float32Array(cap * 3);
     this.dat = new Float32Array(cap * 3);
@@ -39,7 +40,7 @@ class Cloud {
         void main(){ vC = aCol; vD = aDat.yz; vec4 mv = modelViewMatrix * vec4(position, 1.0);
           gl_Position = projectionMatrix * mv; gl_PointSize = aDat.y <= 0.0 ? 0.0 : min(520.0, aDat.x * uScale / max(0.3, -mv.z)); }`,
       fragmentShader: /* glsl */ `
-        varying vec3 vC; varying vec2 vD;
+        varying vec3 vC; varying vec2 vD; uniform vec3 uLight;
         void main(){
           vec2 p = gl_PointCoord - 0.5; float s = vD.y * 6.283;
           float d = length(p);
@@ -47,8 +48,10 @@ class Cloud {
           float r = 0.42 + 0.045 * sin(a * 3.0 + s) + 0.03 * sin(a * 5.0 - s * 2.0);
           float k = smoothstep(r, r * ${additive ? '0.15' : '0.45'}, d) * vD.x;
           if (k < 0.004) discard;
-          ${additive ? 'vec3 c = vC;' : 'vec3 c = vC * (0.86 + 0.28 * smoothstep(0.3, -0.4, p.y + p.x * 0.4));'}
+          ${additive ? 'vec3 c = vC / max(0.05, toneMappingExposure) * 0.9;' : 'vec3 c = vC * uLight * (0.86 + 0.28 * smoothstep(0.3, -0.4, p.y + p.x * 0.4));'}
           gl_FragColor = vec4(c, k);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
         }`,
     });
     this.points = new THREE.Points(g, m);
@@ -112,7 +115,7 @@ class Bits {
   private any = false;
 
   constructor(readonly cap: number) {
-    this.mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.7, 0.85), new THREE.MeshLambertMaterial(), cap);
+    this.mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.7, 0.85), propMat(0xffffff, { rough: 0.95 }), cap);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
     this.mesh.frustumCulled = false;
@@ -166,7 +169,7 @@ const DUST: Record<string, number> = { brick: 0xc99a80, concrete: 0xcfcdc8, stee
 
 export class Effects {
   readonly group = new THREE.Group();
-  private scale = { uScale: { value: 800 } };
+  private scale = { uScale: { value: 800 }, uLight: { value: new THREE.Color(1, 1, 1) } };
   readonly dust: Cloud;
   readonly fire: Cloud;
   readonly bits: Bits;
@@ -174,7 +177,8 @@ export class Effects {
   private c = new THREE.Color();
   density: number;
 
-  constructor(q: 'low' | 'medium' | 'high') {
+  constructor(q: 'low' | 'medium' | 'high', light: THREE.Color, private exposure: number) {
+    this.scale.uLight.value.copy(light);
     this.density = q === 'high' ? 1 : q === 'medium' ? 0.65 : 0.35;
     this.dust = new Cloud(q === 'high' ? 1600 : q === 'medium' ? 900 : 420, false, this.scale);
     this.dust.lift = 0.25;
@@ -253,7 +257,7 @@ export class Effects {
     this.bits.update(dt);
     for (const l of this.lights) {
       l.t = Math.max(0, l.t - dt * 4.5);
-      l.l.intensity = l.t * l.t * 420;
+      l.l.intensity = (l.t * l.t * 420) / this.exposure;
     }
   }
 

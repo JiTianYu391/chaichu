@@ -1,6 +1,6 @@
-import { type V3, add, mul, norm, qAxis, sub, v3 } from '../core/math';
+import { type V3, add, mul, norm, qAxis, qMul, sub, v3 } from '../core/math';
 import type { MatId } from '../core/materials';
-import { type Blueprint } from '../sim/blueprint';
+import type { Blueprint, Kind } from '../sim/blueprint';
 
 export interface Opening { from: number; to: number; sill: number }
 
@@ -10,16 +10,20 @@ export interface Opening { from: number; to: number; sill: number }
  */
 export function pierWall(bp: Blueprint, axis: 'x' | 'z', c: number, from: number, to: number, height: number, t: number, mat: MatId, openings: Opening[], tint?: number): number[] {
   const ids: number[] = [];
-  const put = (kind: 'wall' | 'infill', a: number, b: number, h: number): void => {
-    if (b - a < 0.05) return;
+  const put = (kind: 'wall' | 'infill', a: number, b: number, h: number): number => {
+    if (b - a < 0.05) return -1;
     const m = (a + b) / 2, w = b - a;
     const id = axis === 'x' ? bp.box(kind, mat, m, h / 2, c, w, h, t, { tint }) : bp.box(kind, mat, c, h / 2, m, t, h, w, { tint });
     if (kind === 'wall') ids.push(id);
+    return id;
   };
   let at = from;
   for (const o of openings) {
-    put('wall', at, o.from, height);
-    if (o.sill > 0) put('infill', o.from, o.to, o.sill);
+    const pier = put('wall', at, o.from, height);
+    const sill = o.sill > 0 ? put('infill', o.from, o.to, o.sill) : pier;
+    // 木窗框、门框
+    const m = (o.from + o.to) / 2;
+    if (sill >= 0) bp.decor.push({ kind: 'frame', member: sill, x: axis === 'x' ? m : c, y: o.sill, z: axis === 'x' ? c : m, ry: axis === 'x' ? 0 : Math.PI / 2, sx: o.to - o.from, sy: height - o.sill });
     at = o.to;
   }
   put('wall', at, to, height);
@@ -74,4 +78,46 @@ export function gusset(bp: Blueprint, a: number, b: number, p: V3, size: number,
 
 export const polar = (r: number, a: number, y: number): V3 => v3(r * Math.cos(a), y, r * Math.sin(a));
 export const yaw = (a: number) => qAxis(v3(0, 1, 0), a);
+
+export interface ShellSpec {
+  x?: number; z?: number;
+  /** 一圈几块；各圈的分界高度 */
+  N: number; ys: number[];
+  R: (y: number) => number;
+  t: number; mat: MatId; kind?: Kind;
+  tint?: (k: number, i: number) => number | undefined;
+  skin?: string;
+  /** 缺掉的块 */
+  skip?: (k: number, i: number) => boolean;
+  /** 底圈是否直接落地 */
+  ground?: boolean;
+  /** 连接分组前缀：<name>-seam 为水平缝，<name>-hoop 为竖缝，<name>-foot 为底座 */
+  name: string;
+}
+/** 旋转壳体：烟囱、冷却塔、储罐、塔筒。返回 ids[圈][块]，缺口为 -1 */
+export function shell(bp: Blueprint, s: ShellSpec): number[][] {
+  const { N } = s, ox = s.x ?? 0, oz = s.z ?? 0, ids: number[][] = [], g = bp.group;
+  const at = (r: number, a: number, y: number): V3 => v3(ox + r * Math.cos(a), y, oz + r * Math.sin(a));
+  for (let k = 0; k + 1 < s.ys.length; k++) {
+    ids.push([]);
+    const y0 = s.ys[k], y1 = s.ys[k + 1], r0 = s.R(y0), r1 = s.R(y1), h = y1 - y0, r = (r0 + r1) / 2, slope = (r1 - r0) / h;
+    const seg = 2 * r * Math.tan(Math.PI / N), L = Math.hypot(h, r1 - r0), tilt = Math.atan(slope);
+    for (let i = 0; i < N; i++) {
+      if (s.skip?.(k, i)) { ids[k].push(-1); continue; }
+      const a = (Math.PI * 2 * (i + 0.5)) / N, c = at(r, a, (y0 + y1) / 2);
+      const id = bp.box(s.kind ?? 'ring', s.mat, c.x, c.y, c.z, s.t, L, seg, { q: qMul(yaw(-a), qAxis(v3(0, 0, 1), -tilt)), tint: s.tint?.(k, i), skin: s.skin, arc: { r, slope, u: -a * r } });
+      ids[k].push(id);
+      const p = at(r0, a, y0), w = 2 * r0 * Math.tan(Math.PI / N);
+      if (k === 0) { if (s.ground !== false) bp.connect(id, -1, p, v3(0, -1, 0), s.t, w, { t1: v3(Math.cos(a), 0, Math.sin(a)), cls: `${g}:${s.name}-foot` }); }
+      else if (ids[k - 1][i] >= 0) bp.connect(ids[k - 1][i], id, p, v3(0, 1, 0), s.t, w, { t1: v3(Math.cos(a), 0, Math.sin(a)), cls: `${g}:${s.name}-seam` });
+    }
+    for (let i = 0; i < N; i++) {
+      const j = (i + 1) % N, a = (Math.PI * 2 * (i + 1)) / N;
+      if (ids[k][i] < 0 || ids[k][j] < 0) continue;
+      bp.connect(ids[k][i], ids[k][j], at(r / Math.cos(Math.PI / N), a, (y0 + y1) / 2), v3(-Math.sin(a), 0, Math.cos(a)), L, s.t, { t1: v3(0, 1, 0), cls: `${g}:${s.name}-hoop` });
+    }
+  }
+  return ids;
+}
+
 export const mid = (a: V3, b: V3): V3 => mul(add(a, b), 0.5);

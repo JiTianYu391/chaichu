@@ -1,3 +1,5 @@
+import type { DecorDef } from '../sim/blueprint';
+import { type SiteProp, siteProps } from '../levels/site';
 /**
  * 一次作业。集中处理规则：玩家移动、工具射程与耗材、警报、物品、收工判定。
  * 不依赖 DOM / Three.js，浏览器与自动测试共用同一套规则。
@@ -98,6 +100,9 @@ export class Player {
     this.body.setNextKinematicTranslation({ x: p.x, y: p.y + 0.86, z: p.z });
   }
 
+  /** 只挪水平位置，不打断插值 */
+  shift(x: number, z: number): void { this.pos = v3(x, this.pos.y, z); this.body.setNextKinematicTranslation({ x, y: this.pos.y + 0.86, z }); }
+
   setSolid(on: boolean): void { this.col.setEnabled(on); }
   dispose(): void { this.world.removeCharacterController(this.ctl); void this.R; }
 }
@@ -106,6 +111,8 @@ export interface Vehicle { body: Body; yaw: number; speed: number }
 
 export class Session {
   readonly sim: Simulation;
+  /** 外挂装饰件，只给渲染用 */
+  readonly decor: readonly DecorDef[];
   readonly player: Player;
   readonly items: ItemState[] = [];
   readonly marks: Mark[] = [];
@@ -141,7 +148,9 @@ export class Session {
   ) {
     const built = level.build();
     this.sandbox = !!o.sandbox;
-    this.sim = new Simulation(R, built.bp, { targets: built.targets, fixed: built.fixed, maxAwake: o.maxAwake });
+    this.decor = built.bp.decor;
+    this.solids = siteProps(level).filter((o) => o.hx > 0);
+    this.sim = new Simulation(R, built.bp, { targets: built.targets, fixed: built.fixed, wear: built.wear, maxAwake: o.maxAwake });
     for (const def of level.items) {
       if (this.sandbox || (o.found?.includes(def.id) && !def.clue)) continue;
       if (o.found?.includes(def.id)) continue;
@@ -165,6 +174,7 @@ export class Session {
     else {
       if (this.laddersUp && this.sim.metrics.demolished > 0.1) this.laddersUp = false; // 楼一塌，梯子跟着倒
       this.player.step(input, this.laddersUp ? this.level.ladders : undefined);
+      this.bump();
       if (this.player.stuck > 150) { this.player.stuck = 0; this.toTruck(); this.say('被废墟卡住了，已回到皮卡旁'); }
       if (this.vehicle) this.idleVehicle();
     }
@@ -180,7 +190,7 @@ export class Session {
     if (this.sim.metrics.awake > 0) this.lastActive = this.sim.tick;
     if (!this.goalReached && this.sim.tick % 15 === 0 && this.mainGoalsMet()) {
       this.goalReached = true;
-      this.say(this.sandbox ? '已经拆平了' : '合同目标达成！可以收工，也可以继续清理', 'good');
+      this.say(this.sandbox ? '已经拆平了' : '合同目标达成！跟着箭头回皮卡收工，也可以继续清理', 'good');
     }
   }
 
@@ -188,7 +198,24 @@ export class Session {
     if (this.sandbox || this.level.alarm <= 0 || this.alarmTick >= 0) return;
     this.alarmTick = this.sim.tick;
     this.phase = 'alarm';
-    this.say(`${why}${this.level.alarm} 秒内收工离场`, 'warn');
+    this.say(`${why}${this.level.alarm} 秒内回皮卡离场`, 'warn');
+  }
+
+  /** 皮卡和场边的板房、集装箱是实心的：人贴着边滑过去，不会走进去 */
+  private bump(): void {
+    const t = this.level.truck, p = this.player.pos;
+    this.pushOut(t.pos.x, t.pos.z, t.yaw, 1.3, 2.95, 1.6);
+    for (const o of this.solids) if (Math.abs(o.x - p.x) < 8 && Math.abs(o.z - p.z) < 8) this.pushOut(o.x, o.z, o.ry, o.hx + 0.3, o.hz + 0.3, 1.9);
+  }
+  private readonly solids: SiteProp[];
+  private pushOut(x: number, z: number, yaw: number, hx: number, hz: number, h: number): void {
+    const p = this.player.pos, c = Math.cos(yaw), s = Math.sin(yaw), dx = p.x - x, dz = p.z - z;
+    if (p.y > h) return;
+    let lx = dx * c - dz * s, lz = dx * s + dz * c;
+    const ox = hx - Math.abs(lx), oz = hz - Math.abs(lz);
+    if (ox <= 0 || oz <= 0) return;
+    if (ox < oz) lx += Math.sign(lx || 1) * ox; else lz += Math.sign(lz || 1) * oz;
+    this.player.shift(x + lx * c + lz * s, z - lx * s + lz * c);
   }
 
   toTruck(): void {

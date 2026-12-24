@@ -19,6 +19,8 @@ export interface Zone { cx: number; cz: number; hx: number; hz: number }
 
 export interface Ladder { x: number; z: number; nx: number; nz: number; top: number }
 
+export type Theme = 'village' | 'lot' | 'city' | 'works' | 'port' | 'plant' | 'ruin' | 'valley';
+
 export interface LevelDef {
   id: string;
   name: string;
@@ -43,8 +45,12 @@ export interface LevelDef {
   spawn: { pos: V3; yaw: number };
   truck: { pos: V3; yaw: number };
   /** 布景主题 */
-  theme: 'village' | 'lot' | 'city' | 'works';
-  time: 'morning' | 'noon' | 'dusk' | 'overcast';
+  theme: Theme;
+  time: 'morning' | 'noon' | 'dusk' | 'overcast' | 'storm' | 'mist' | 'night';
+  /** 场地半径（米），大建筑需要更大的空场；默认 14 */
+  radius?: number;
+  /** 主楼住过人：窗外有防盗窗、晾衣架 */
+  homes?: boolean;
 }
 
 export const LEVELS: LevelDef[] = [
@@ -83,7 +89,7 @@ export const LEVELS: LevelDef[] = [
     spawn: { pos: v3(2, 0, 15), yaw: 0.1 }, truck: { pos: v3(11.5, 0, 12.5), yaw: 0.5 },
   },
   {
-    id: 'office', name: '满仓置业旧办公楼', tag: '办公楼', client: '钱满仓', theme: 'city', time: 'dusk',
+    id: 'office', name: '满仓置业旧办公楼', tag: '办公楼', client: '钱满仓', theme: 'city', time: 'dusk', radius: 15.5,
     brief: '周一之前要一块平地，价钱好说。隔壁小楼还有人上班，碰坏了你赔。动静大了巡查队会来，自己掂量。',
     tip: '规划阶段不限时：可以先悄悄削弱柱子、布好点位。有东西塌下来或爆破一响，倒计时才开始。',
     build: office, fee: 5200, alarm: 120, lateFee: 25, neighborCost: 6000,
@@ -146,7 +152,7 @@ export const LEVELS: LevelDef[] = [
     spawn: { pos: v3(10, 0, 14), yaw: 0.6 }, truck: { pos: v3(20, 0, 14), yaw: 0.9 },
   },
   {
-    id: 'highrise', name: '满仓大厦', tag: '高层楼', client: '临汐市法院', theme: 'city', time: 'morning',
+    id: 'highrise', name: '满仓大厦', tag: '高层楼', client: '临汐市法院', theme: 'city', time: 'morning', radius: 18,
     brief: '判决生效：违建的满仓大厦依法拆除。十层楼，左右都是居民楼，经费只有这么多。让它原地坐下去。',
     tip: '首层柱子加两道核心墙扛着整栋楼。中间先断、两边后断，楼会往里收。',
     build: tower, fee: 26000, alarm: 150, lateFee: 80, neighborCost: 20000,

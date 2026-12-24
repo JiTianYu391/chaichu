@@ -44,7 +44,10 @@ export class Input {
     });
     on(window, 'keyup', (e: KeyboardEvent) => { this.keys.delete(e.code); });
     on(window, 'blur', () => this.release());
-    on(document, 'pointerlockchange', () => { this.locked = document.pointerLockElement === el; if (this.locked) { this.nx = this.ny = 0; } this.host.lockChanged(this.locked); });
+    on(document, 'pointerlockchange', () => {
+      // 锁定请求是异步的：批准下来时可能已经暂停或收工，这时要把鼠标还给界面
+      if (document.pointerLockElement === el && !this.host.active()) { document.exitPointerLock(); return; }
+      this.locked = document.pointerLockElement === el; if (this.locked) { this.nx = this.ny = 0; } this.host.lockChanged(this.locked); });
     on(document, 'pointerlockerror', () => { this.lockFailed = true; });
     on(el, 'contextmenu', (e: Event) => e.preventDefault());
     on(el, 'wheel', (e: WheelEvent) => { e.preventDefault(); if (host.active()) host.zoom(Math.sign(e.deltaY)); }, { passive: false });

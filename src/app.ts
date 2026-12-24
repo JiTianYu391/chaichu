@@ -8,6 +8,8 @@ import { Session } from './game/session';
 import { LEVELS, levelById } from './levels';
 import { unreadCount } from './levels/story';
 import { PIXEL_RATIO, type ReplayAngle, View } from './render/view';
+import { loadTextures } from './render/assets';
+import { dropSkyCache } from './render/sky';
 import { applySettlement, buyTool } from './save/apply';
 import { type SaveData, type Settings, exportSave, importSave } from './save/schema';
 import type { LoadStatus, SaveStore } from './save/store';
@@ -37,7 +39,7 @@ export class App implements UiHost {
     for (const t of ['pointerdown', 'keydown']) addEventListener(t, () => this.snd.unlock(), { capture: true });
     document.addEventListener('visibilitychange', () => { if (document.hidden) { this.pause(); this.snd.suspend(true); void store.flush(); } else { this.snd.suspend(false); this.last = 0; } });
     renderer.domElement.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; this.pause(); this.toast('显卡暂时断开，正在恢复'); });
-    renderer.domElement.addEventListener('webglcontextrestored', () => { this.lost = false; this.renderer.shadowMap.needsUpdate = true; });
+    renderer.domElement.addEventListener('webglcontextrestored', () => { this.lost = false; dropSkyCache(); (this.play_?.view ?? this.backdrop?.v)?.sky.rebuild(); this.renderer.shadowMap.needsUpdate = true; });
     this.menu();
     requestAnimationFrame(this.frame);
   }
@@ -228,7 +230,7 @@ export class App implements UiHost {
       this.resize();
     } else this.play_?.applySettings();
   }
-  private applySettings(): void { const s = this.save().settings; this.snd.setVolumes(s.master, s.sfx, s.ambient); }
+  private applySettings(): void { const s = this.save().settings; void loadTextures(s.quality); this.snd.setVolumes(s.master, s.sfx, s.ambient); }
 
   exportSave(): void {
     const url = URL.createObjectURL(new Blob([exportSave(this.save())], { type: 'application/json' }));

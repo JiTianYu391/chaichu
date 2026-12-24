@@ -153,21 +153,33 @@ class Driver {
   /** 第一人称：看向某点；返回水平距离 */
   async lookAt(q) {
     const a = await this.ev((q) => { const p = window.__game.app.play_.s.player, e = p.eyePos; const w = Math.atan2(e.x - q.x, e.z - q.z) - p.yaw, l = Math.hypot(q.x - e.x, q.z - e.z); return { dy: Math.atan2(Math.sin(w), Math.cos(w)), dp: Math.atan2(q.y - e.y, l) - p.pitch, l }; }, q);
-    await this.look(-a.dy / 0.0023, -a.dp / 0.0023);
+    if (this.touch) {
+      const [w, h] = await this.ev(() => [innerWidth, innerHeight]);
+      let left = -a.dy / 0.0052;
+      while (Math.abs(left) > 12) {
+        const dx = Math.max(-w * 0.4, Math.min(w * 0.4, left)), x = w * 0.72 - dx / 2, y = h * 0.42;
+        const T = (type, p) => this.cdp.send('Input.dispatchTouchEvent', { type, touchPoints: p });
+        await T('touchStart', [{ x, y }]); await T('touchMove', [{ x: x + dx / 2, y }]); await T('touchMove', [{ x: x + dx, y }]); await T('touchEnd', []);
+        left -= dx;
+      }
+    } else await this.look(-a.dy / 0.0023, -a.dp / 0.0023);
     return a.l;
   }
-  /** 第一人称：走到某点附近（遇到阻挡会绕一下） */
+  /** 等游戏内时间过去 ms 毫秒（测试机渲染慢时，真实时间会更长） */
+  async simWait(ms) { const n = await this.ev(() => window.__game.app.play_.s.sim.tick) + ms * 0.06, t = Date.now(); while (Date.now() - t < ms * 8 + 500 && (await this.ev(() => window.__game.app.play_.s.sim.tick)) < n) await sleep(30); }
+  /** 第一人称：走到某点附近（遇到阻挡会绕一下）；ms 是游戏内时间 */
   async walkTo(q, near = 1.6, ms = 25000) {
-    const t = Date.now(); let last = Infinity, side = 'a';
+    const tick = () => this.ev(() => window.__game.app.play_.s.sim.tick), t0 = await tick(), T = Date.now(); let last = Infinity, side = 'a', l;
     await this.p.keyboard.down('w');
-    while (Date.now() - t < ms) {
-      const l = await this.lookAt({ ...q, y: 1.4 });
+    while ((await tick()) - t0 < ms * 0.06 && Date.now() - T < ms * 8) {
+      l = await this.lookAt({ ...q, y: 1.4 });
       if (l < near) break;
-      if (last - l < 0.04) { await this.p.keyboard.down(side); await sleep(350); await this.p.keyboard.up(side); side = side === 'a' ? 'd' : 'a'; }
+      if (last - l < 0.04) { await this.p.keyboard.down(side); await this.simWait(350); await this.p.keyboard.up(side); side = side === 'a' ? 'd' : 'a'; }
       last = l;
-      await sleep(110);
+      await this.simWait(110);
     }
     await this.p.keyboard.up('w');
+    return l;
   }
   async drone() { if (!(await this.state()).drone) { if (this.touch) await this.p.tap('[title^="无人机"]'); else await this.key('v'); await sleep(200); } }
 
@@ -198,9 +210,39 @@ class Driver {
     await sleep(600);
     while (Date.now() - t < ms && ok < 3) { const s = await this.state(); ok = s.quiet && s.awake < 5 ? ok + 1 : 0; await sleep(200); }
   }
+  /** 按游戏给的路线走回皮卡：键盘或左侧摇杆走路，拖动转头 */
+  async toTruck(ms = 60000) {
+    if ((await this.state()).driving) await this.key('e');
+    if ((await this.state()).drone) { if (this.touch) await this.p.tap('[title^="无人机"]'); else await this.key('v'); await sleep(200); }
+    const at = () => this.ev(() => { const g = window.__game.app.play_, p = g.s.player.pos; if (!g.guide) return { off: true }; const n = g.path.find((q, i) => i > 0 && Math.hypot(q.x - p.x, q.z - p.z) > 0.8) ?? g.s.level.truck.pos; return { near: g.s.nearTruck, q: { x: n.x, z: n.z } }; });
+    if ((await at()).off) { if (this.touch) await this.p.tap('#to-truck'); else await this.key('r'); await sleep(250); }
+    if ((await at()).near) return true;
+    const t = Date.now(); let last = null, side = 'a', ok = false;
+    if (!this.touch) { await this.p.keyboard.down('Shift'); await this.p.keyboard.down('w'); }
+    while (Date.now() - t < ms) {
+      const a = await at();
+      if (a.near) { ok = true; break; }
+      await this.lookAt({ ...a.q, y: 1.4 });
+      if (this.touch) { // 推一会儿摇杆，松开，再对方向
+        const [x, y] = await this.ev(() => [innerWidth * 0.2, innerHeight * 0.72]);
+        const T = (type, p) => this.cdp.send('Input.dispatchTouchEvent', { type, touchPoints: p });
+        await T('touchStart', [{ x, y }]); await T('touchMove', [{ x, y: y - 70 }]);
+        await sleep(700); await T('touchEnd', []);
+        continue;
+      }
+      const p = (await this.state()).pos;
+      if (last && Math.hypot(p.x - last.x, p.z - last.z) < 0.03) { await this.p.keyboard.down(side); await sleep(400); await this.p.keyboard.up(side); side = side === 'a' ? 'd' : 'a'; }
+      last = p;
+      await sleep(120);
+    }
+    if (!this.touch) { await this.p.keyboard.up('w'); await this.p.keyboard.up('Shift'); }
+    return ok;
+  }
   async finish() {
-    await this.click('#finish');
-    await sleep(150);
+    if (!(await this.toTruck())) throw new Error('没能走回皮卡');
+    await this.p.waitForSelector('.prompt:not([hidden])', { timeout: 5000 });
+    if (this.touch) await this.p.tap('.prompt'); else await this.key('e');
+    await sleep(200);
     if (await this.p.$('#finish-anyway')) await this.click('#finish-anyway');
     await this.p.waitForSelector('#verdict');
     return this.ev(() => ({ verdict: document.querySelector('#verdict').textContent, stars: Number(document.querySelector('#stars').dataset.n), net: document.querySelector('#net').textContent, goals: [...document.querySelectorAll('.settle .req li')].map((l) => (l.classList.contains('ok') ? '✔' : '✘') + l.textContent) }));

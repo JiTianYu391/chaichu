@@ -9,6 +9,8 @@ export interface Built {
   minor: number[];
   targets?: Record<string, number>;
   fixed?: Record<string, number>;
+  /** 开工前就有的损伤：构件下标 → 0..1 */
+  wear?: Record<number, number>;
 }
 
 /** 1. 小砖房：砖墙垛 + 圈梁 + 木屋架 */
@@ -125,7 +127,7 @@ export function waterTower(): Built {
   }
   // 平台与水箱
   const top = tiers * th;
-  const deck = bp.box('slab', 'concrete', 0, top + 0.2, 0, 5.4, 0.4, 5.4, { q: yaw(0) });
+  const deck = bp.box('slab', 'concrete', 0, top + 0.2, 0, 5.9, 0.4, 5.9, { q: yaw(0), skin: 'disc' });
   for (let i = 0; i < N; i++) bp.connect(legs[tiers - 1][i], deck, polar(rAt(tiers), ang(i), top), v3(0, 1, 0), 0.32, 0.32);
   const M = 10, R = 2.75, wh = 3.4, seg = 2 * R * Math.tan(Math.PI / M);
   // 水体按等效质量并入箱底混凝土块
@@ -135,7 +137,7 @@ export function waterTower(): Built {
   for (let i = 0; i < M; i++) {
     const a = (Math.PI * 2 * i) / M;
     const c = polar(R, a, top + 0.4 + wh / 2);
-    const id = bp.box('tank', 'steel', c.x, c.y, c.z, 0.12, wh, seg, { q: yaw(-a), tint: i % 2 ? 0xe07a4a : 0xe88a57 });
+    const id = bp.box('tank', 'steel', c.x, c.y, c.z, 0.12, wh, seg, { q: yaw(-a), tint: 0xd98a5c, arc: { r: R, slope: 0, u: -a * R } });
     walls.push(id);
     bp.connect(deck, id, v3(c.x, top + 0.4, c.z), v3(0, 1, 0), 0.12, seg, { t1: polar(1, a, 0) });
   }
@@ -144,7 +146,7 @@ export function waterTower(): Built {
     const p = polar(R / Math.cos(Math.PI / M), a, top + 0.4 + wh / 2);
     bp.connect(walls[i], walls[(i + 1) % M], p, polar(1, a + Math.PI / 2, 0), wh, 0.12, { t1: v3(0, 1, 0) });
   }
-  const cap = bp.box('roof', 'steel', 0, top + 0.4 + wh + 0.09, 0, 5.2, 0.18, 5.2, { tint: 0xc9603a });
+  const cap = bp.box('roof', 'steel', 0, top + 0.4 + wh + 0.09, 0, 5.7, 0.18, 5.7, { tint: 0xc9603a, skin: 'disc' });
   for (const w of walls) {
     const p = bp.members[w].pos;
     bp.connect(w, cap, v3(p.x * 0.95, top + 0.4 + wh, p.z * 0.95), v3(0, 1, 0), 0.3, 0.3);
@@ -175,7 +177,7 @@ export function chimney(): Built {
     for (let i = 0; i < N; i++) {
       const a = (Math.PI * 2 * (i + 0.5)) / N;
       const c = polar(r, a, rh * (k + 0.5));
-      const id = bp.box('ring', 'brick', c.x, c.y, c.z, t, rh, seg, { q: yaw(-a), tint: band ? 0xe8e2d6 : k % 2 ? 0xb9593c : 0xc16445 });
+      const id = bp.box('ring', 'brick', c.x, c.y, c.z, t, rh, seg, { q: yaw(-a), tint: band ? 0xe8e2d6 : k % 2 ? 0xb9593c : 0xc16445, arc: { r, slope: 0, u: -a * r } });
       ids[k].push(id);
       const p = v3(c.x, rh * k, c.z);
       if (k === 0) bp.connect(id, -1, p, v3(0, -1, 0), t, seg, { t1: polar(1, a, 0) });

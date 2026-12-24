@@ -1,67 +1,110 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Rng } from '../core/math';
-import type { LevelDef } from '../levels';
+import type { LevelDef, Theme } from '../levels';
+import { type LayerName, TEX, TEX_GLSL, layer } from './assets';
+import { type Spot, plantGrass, plantTrees, treeLine } from './foliage';
+import { type PropOpt, matQuality, propMat } from './mats';
 import { type PieceUniforms, pieceMaterial } from './pieces';
+import { siteProps } from '../levels/site';
+import { buildSite, parkedCars } from './site';
+import { SKIES } from './sky';
 
-export interface Mood {
-  top: number; horizon: number; sun: number; sunPower: number; dir: [number, number, number];
-  hemiSky: number; hemiGround: number; hemi: number; fogNear: number; fogFar: number; night: number;
+interface Look {
+  /** 外围地面与场地地面的贴图层、着色 */
+  out: LayerName; outTint: number; pad: LayerName; padTint: number;
+  tree: number; tall: boolean; trees: number; grass: number; grassTint: number;
+  hills: number; skyline: number; hoarding: number;
 }
-export const MOODS: Record<LevelDef['time'], Mood> = {
-  morning: { top: 0x5fa8d8, horizon: 0xf4e4c8, sun: 0xfff0d2, sunPower: 2.7, dir: [-0.55, 0.8, 0.5], hemiSky: 0xd4e8f5, hemiGround: 0x9c8b6e, hemi: 1.15, fogNear: 60, fogFar: 230, night: 0 },
-  noon: { top: 0x3f8fd2, horizon: 0xd9edf4, sun: 0xffffff, sunPower: 2.9, dir: [0.4, 1, 0.45], hemiSky: 0xdceefa, hemiGround: 0xa39a84, hemi: 1.2, fogNear: 70, fogFar: 250, night: 0 },
-  dusk: { top: 0x5a6fae, horizon: 0xffc08a, sun: 0xffc58a, sunPower: 3.6, dir: [-0.6, 0.62, 0.7], hemiSky: 0xe2dcf4, hemiGround: 0xc09a80, hemi: 1.95, fogNear: 60, fogFar: 240, night: 0.7 },
-  overcast: { top: 0x8497a3, horizon: 0xd8dddc, sun: 0xf0f2ee, sunPower: 1.7, dir: [0.35, 1, 0.5], hemiSky: 0xdfe6ea, hemiGround: 0x8d8c7e, hemi: 1.5, fogNear: 45, fogFar: 190, night: 0.25 },
+const LOOK: Record<Theme, Look> = {
+  village: { out: 'grass', outTint: 0xa3a878, pad: 'dirt', padTint: 0xc9b191, tree: 0xc4cc96, tall: false, trees: 60, grass: 420, grassTint: 0xd6d8a8, hills: 62, skyline: 0, hoarding: 0 },
+  lot: { out: 'asphalt', outTint: 0x9d9a92, pad: 'asphalt', padTint: 0x9a9a9a, tree: 0xb4bd8c, tall: false, trees: 34, grass: 260, grassTint: 0xcfc894, hills: 0, skyline: 46, hoarding: 0x2f6ea6 },
+  city: { out: 'asphalt', outTint: 0x95938e, pad: 'dirt', padTint: 0xbda98e, tree: 0xb4c290, tall: false, trees: 34, grass: 60, grassTint: 0xc8caa0, hills: 0, skyline: 86, hoarding: 0x2f6ea6 },
+  works: { out: 'gravel', outTint: 0xb4a78c, pad: 'dirt', padTint: 0xb8a58c, tree: 0xaeb58a, tall: true, trees: 40, grass: 320, grassTint: 0xcdc290, hills: 46, skyline: 20, hoarding: 0x8b9298 },
+  port: { out: 'concrete', outTint: 0x9c9a94, pad: 'asphalt', padTint: 0xa0a0a0, tree: 0xaab58a, tall: false, trees: 10, grass: 60, grassTint: 0xc6c092, hills: 0, skyline: 26, hoarding: 0xb9713a },
+  plant: { out: 'grass', outTint: 0x9b9870, pad: 'gravel', padTint: 0xb0a896, tree: 0xa8b080, tall: true, trees: 54, grass: 420, grassTint: 0xcfc68e, hills: 80, skyline: 0, hoarding: 0x8b9298 },
+  ruin: { out: 'dirt', outTint: 0xa39580, pad: 'gravel', padTint: 0x9d968a, tree: 0x8c7d5a, tall: false, trees: 26, grass: 260, grassTint: 0xb8a774, hills: 40, skyline: 16, hoarding: 0 },
+  valley: { out: 'grass', outTint: 0x95a06c, pad: 'gravel', padTint: 0xb0a692, tree: 0xaebf86, tall: true, trees: 80, grass: 420, grassTint: 0xc4cc96, hills: 150, skyline: 0, hoarding: 0 },
 };
 
-const GROUND: Record<LevelDef['theme'], { base: number; pad: number; tree: number }> = {
-  village: { base: 0x8fae62, pad: 0xc7ab7c, tree: 0x5c8f4a },
-  lot: { base: 0xa9a48f, pad: 0x8d8f90, tree: 0x7c9a58 },
-  city: { base: 0x9ba19b, pad: 0xb2aca0, tree: 0x618f5a },
-  works: { base: 0xaaa588, pad: 0xc6b590, tree: 0x72884e },
-};
-
-function skyDome(m: Mood): THREE.Mesh {
-  const mat = new THREE.ShaderMaterial({
-    side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { a: { value: new THREE.Color(m.top) }, b: { value: new THREE.Color(m.horizon) }, s: { value: new THREE.Vector3(...m.dir).normalize() }, sc: { value: new THREE.Color(m.sun) } },
-    vertexShader: 'varying vec3 v; void main(){ v = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-    fragmentShader: `varying vec3 v; uniform vec3 a,b,s,sc;
-      void main(){ float h = clamp(v.y,0.0,1.0); vec3 c = mix(b,a,pow(h,0.55)); float d = max(0.0,dot(normalize(v),s));
-      c += sc*(0.25*pow(d,24.0)+0.9*smoothstep(0.9985,0.9992,d)); gl_FragColor = vec4(c,1.0);
-      #include <colorspace_fragment>
-      }`,
-  });
-  const g = new THREE.Mesh(new THREE.SphereGeometry(300, 24, 12), mat);
-  g.renderOrder = -10;
-  g.frustumCulled = false;
-  return g;
-}
-
-function groundMaterial(base: number, pad: number, hx: number, hz: number): THREE.MeshLambertMaterial {
-  const m = new THREE.MeshLambertMaterial({ color: base });
+/** 地面：场地与外围两种实拍材质按噪声边界混合，两次不同尺度取样去掉重复感 */
+function groundMaterial(k: Look, hx: number, hz: number, cx: number): THREE.Material {
+  const low = matQuality() === 'low';
+  const m = low ? new THREE.MeshLambertMaterial() : new THREE.MeshStandardMaterial({ roughness: 1 });
+  const A = layer(k.pad), B = layer(k.out);
+  m.defines = { ...m.defines, QUAL: low ? 0 : 1 };
   m.onBeforeCompile = (s) => {
-    s.uniforms.uPad = { value: new THREE.Color(pad) };
-    s.uniforms.uEx = { value: new THREE.Vector2(hx, hz) };
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vG;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvG = vec2(position.x, -position.y);');
+    Object.assign(s.uniforms, TEX, { uPad: { value: new THREE.Color(k.padTint) }, uOut: { value: new THREE.Color(k.outTint) }, uEx: { value: new THREE.Vector3(hx, hz, cx) } });
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vG; varying mat3 vTb;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvG = vec2(position.x, -position.y); vTb = mat3(viewMatrix);');
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>
-        varying vec2 vG; uniform vec3 uPad; uniform vec2 uEx;
+        varying vec2 vG; varying mat3 vTb; uniform vec3 uPad, uOut, uEx; ${TEX_GLSL}
+        vec3 gN = vec3(0.0, 0.0, 1.0); float gR = 0.95;
         float gh(vec2 p){ p = fract(p*vec2(123.34,345.45)); p += dot(p,p+34.345); return fract(p.x*p.y); }
-        float gn(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(gh(i),gh(i+vec2(1,0)),f.x),mix(gh(i+vec2(0,1)),gh(i+vec2(1,1)),f.x),f.y); }`)
+        float gn(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(gh(i),gh(i+vec2(1,0)),f.x),mix(gh(i+vec2(0,1)),gh(i+vec2(1,1)),f.x),f.y); }
+        void lay(int l, vec3 tint, out vec3 c, out vec3 n){
+          #if QUAL == 0
+          c = texture(uAlb, vec3(vG / uSize[l], float(l))).rgb; n = vec3(0.0, 0.0, 0.95);
+          #else
+          c = texA(l, vG); n = texN(l, vG); float k = smoothstep(0.35, 0.65, gn(vG * 0.21 + 3.0)) * 0.75;
+          if (k > 0.01) { vec2 r = vec2(vG.x * 0.83 + vG.y * 0.56, vG.y * 0.83 - vG.x * 0.56) * 0.41; vec2 dx = gDx, dy = gDy; gDx *= 0.41; gDy *= 0.41; c = mix(c, texA(l, r), k); n = mix(n, texN(l, r), k); gDx = dx; gDy = dy; }
+          #endif
+          c *= mix(vec3(1.0), tint / max(uMean[l], vec3(0.03)), 0.45); }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-        { vec2 c = floor(vG/0.5); float n = gh(c); float big = gn(vG*0.09);
-          vec3 col = diffuseColor.rgb*(0.92+0.10*n)*(0.90+0.20*big);
-          float d = max(abs(vG.x)-uEx.x, abs(vG.y)-uEx.y) + (gn(vG*0.6)-0.5)*2.4;
-          vec3 pc = uPad*(0.93+0.09*n)*(0.92+0.16*gn(vG*0.35));
-          col = mix(pc,col,smoothstep(-0.3,0.4,d));
-          diffuseColor.rgb = col; }`);
+        { gDx = dFdx(vG); gDy = dFdy(vG);
+          float d = max(abs(vG.x - uEx.z) - uEx.x, abs(vG.y) - uEx.y) + (gn(vG*0.35)-0.5)*6.0 + (gn(vG*1.7)-0.5)*1.6;
+          float k = smoothstep(-0.7, 0.7, d); vec3 c, n, c2, n2;
+          #if QUAL == 0
+          k = step(0.5, k + (gh(vG) - 0.5) * 0.6);
+          #endif
+          #if QUAL == 0
+          vec3 cb; lay(${A}, uPad, c, n); lay(${B}, uOut, cb, n); c = mix(c, cb, k);
+          #else
+          if (k < 0.995) lay(${A}, uPad, c, n); else lay(${B}, uOut, c, n);
+          #endif
+          if (QUAL > 0 && k > 0.005 && k < 0.995) { lay(${B}, uOut, c2, n2); c = mix(c, c2, k); n = mix(n, n2, k); }
+          #if QUAL > 0
+          float worn = smoothstep(0.55, 0.75, gn(vG * 0.13 + 9.0)) * k * ${k.skyline > 30 ? '0.22' : '0.6'}; if (worn > 0.01) { lay(L_DIRT, vec3(0.32, 0.25, 0.17), c2, n2); c = mix(c, c2, worn); n = mix(n, n2, worn); }
+          #endif
+          c *= 0.72 + 0.5 * gn(vG * 0.045 + 1.0) + 0.12 * (gn(vG * 0.6) - 0.5);
+          // 车辙
+          float t = abs(abs(vG.x - uEx.z - 5.0 - 2.5 * sin(vG.y * 0.11)) - 0.9); float tr = smoothstep(0.32, 0.1, t) * smoothstep(-9.0, 6.0, vG.y) * smoothstep(24.0, 21.0, vG.y) * (1.0 - k) * (0.5 + 0.5 * gn(vG * vec2(1.0, 3.0))); c *= 1.0 - 0.35 * tr;
+          diffuseColor.rgb = c; gN = n; gR = n.z; }`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(gR, 0.3, 1.0);')
+      .replace('#include <normal_fragment_maps>', low ? '' : 'normal = normalize(vTb * vec3(gN.x, 1.0, gN.y));');
   };
+  m.customProgramCacheKey = () => `ground-${low}-${A}-${B}`;
   return m;
 }
 
-export function box(w: number, h: number, d: number, color: number, x = 0, y = 0, z = 0, emissive = 0): THREE.Mesh {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ color, emissive }));
+/** 沥青路：标线磨损画在着色器里 */
+function roadMaterial(): THREE.Material {
+  const low = matQuality() === 'low', L = layer('asphalt');
+  const m = low ? new THREE.MeshLambertMaterial({ polygonOffset: true, polygonOffsetFactor: -1 }) : new THREE.MeshStandardMaterial({ roughness: 1, polygonOffset: true, polygonOffsetFactor: -1 });
+  m.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, TEX);
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vG; varying mat3 vTb;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvG = vec2(position.x, -position.y); vTb = mat3(viewMatrix);');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
+        varying vec2 vG; varying mat3 vTb; ${TEX_GLSL} vec3 gN; float gR;
+        float gh(vec2 p){ p = fract(p*vec2(123.34,345.45)); p += dot(p,p+34.345); return fract(p.x*p.y); }
+        float gn(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(gh(i),gh(i+vec2(1,0)),f.x),mix(gh(i+vec2(0,1)),gh(i+vec2(1,1)),f.x),f.y); }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        { gDx = dFdx(vG); gDy = dFdy(vG); vec3 c = texA(${L}, vG) * vec3(0.33, 0.34, 0.36); vec3 n = texN(${L}, vG);
+          c *= 0.75 + 0.5 * gn(vG * vec2(0.05, 0.5)) ; c *= 1.0 - 0.22 * smoothstep(0.5, 0.0, abs(abs(abs(vG.y) - 1.9) - 0.8)) ;
+          float cr = abs(gn(vG * 0.7) - 0.5); c *= 1.0 - 0.5 * smoothstep(0.02, 0.0, cr) * step(0.55, gn(vG * 0.11));
+          float wear = smoothstep(0.25, 0.6, gn(vG * 3.1) * 0.6 + gn(vG * 11.0) * 0.4);
+          float white = smoothstep(0.09, 0.07, abs(abs(vG.y) - 3.65)); float dash = smoothstep(0.09, 0.07, abs(vG.y)) * step(fract(vG.x / 6.0), 0.5);
+          c = mix(c, vec3(0.62, 0.62, 0.58), white * wear * 0.85); c = mix(c, vec3(0.62, 0.42, 0.07), dash * wear * 0.9);
+          diffuseColor.rgb = c; gN = n; gR = mix(0.9, 0.6, max(white, dash) * wear); }`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gR;')
+      .replace('#include <normal_fragment_maps>', low ? '' : 'normal = normalize(vTb * vec3(gN.x, 1.4, gN.y));');
+  };
+  m.customProgramCacheKey = () => `road-${low}`;
+  return m;
+}
+
+export function box(w: number, h: number, d: number, color: number, x = 0, y = 0, z = 0, emissive = 0, o: PropOpt = {}): THREE.Mesh {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), propMat(color, { emissive, glow: emissive ? 5 : 1, ...o }));
   m.position.set(x, y, z);
   m.castShadow = m.receiveShadow = true;
   return m;
@@ -78,133 +121,209 @@ export function stripeTexture(a: string, b: string, w = 64): THREE.CanvasTexture
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
   return t;
 }
 
-export function buildScenery(level: LevelDef, u: PieceUniforms, detail: 'low' | 'medium' | 'high'): { group: THREE.Group; mood: Mood; sun: THREE.DirectionalLight; reveal(cam: THREE.Vector3, at: THREE.Vector3): void } {
+const Y = new THREE.Vector3(0, 1, 0);
+/** 许多相同小件合成一次绘制 */
+function scatter(geo: THREE.BufferGeometry, mat: THREE.Material, at: { x: number; y?: number; z: number; ry?: number; s?: number | [number, number, number] }[]): THREE.InstancedMesh {
+  const im = new THREE.InstancedMesh(geo, mat, Math.max(1, at.length));
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3();
+  at.forEach((o, i) => {
+    const s = o.s ?? 1;
+    im.setMatrixAt(i, m.compose(new THREE.Vector3(o.x, o.y ?? 0, o.z), q.setFromAxisAngle(Y, o.ry ?? 0), typeof s === 'number' ? v.setScalar(s) : v.set(...s)));
+  });
+  im.count = at.length;
+  im.castShadow = im.receiveShadow = true;
+  return im;
+}
+const merged = (g: THREE.BufferGeometry[]): THREE.BufferGeometry => { const r = mergeGeometries(g.map((x) => (x.index ? x.toNonIndexed() : x)))!; return r; };
+const slab = (w: number, h: number, d: number, x = 0, y = 0, z = 0): THREE.BufferGeometry => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+
+export function buildScenery(level: LevelDef, u: PieceUniforms): { group: THREE.Group; reveal(cam: THREE.Vector3, at: THREE.Vector3): void } {
   const group = new THREE.Group();
-  const mood = MOODS[level.time];
-  const G = GROUND[level.theme];
-  const rng = new Rng(level.id.length * 977 + level.id.charCodeAt(0));
-  u.uNight.value = mood.night;
+  const q = matQuality(), low = q === 'low';
+  const K = LOOK[level.theme];
+  const rng = new Rng(level.id.length * 977 + level.id.charCodeAt(0) * 13 + level.id.charCodeAt(level.id.length - 1));
+  u.uNight.value = SKIES[level.time].night;
+  const zone = level.zone;
+  const R = level.radius ?? 14;
 
-  group.add(skyDome(mood));
-  const sun = new THREE.DirectionalLight(mood.sun, mood.sunPower);
-  sun.position.set(...mood.dir).multiplyScalar(60);
-  group.add(sun, sun.target, new THREE.HemisphereLight(mood.hemiSky, mood.hemiGround, mood.hemi));
-
-  const ground = new THREE.Mesh(new THREE.CircleGeometry(260, 48), groundMaterial(G.base, G.pad, level.zone ? 21 : 15, 14));
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(950, 64), groundMaterial(K, zone ? Math.max(R + 7, 21) : R + 1, R, zone ? zone.cx * 0.3 : 0));
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   group.add(ground);
 
-  // 道路
-  const road = new THREE.Mesh(new THREE.PlaneGeometry(400, 8), new THREE.MeshLambertMaterial({ color: 0x5d6166 }));
+  // 远山
+  if (K.hills) {
+    const N = 96, M = 7, pos: number[] = [], idx: number[] = [];
+    for (let j = 0; j < M; j++) for (let i = 0; i < N; i++) {
+      const a = (i / N) * Math.PI * 2, r = 210 + j * 95;
+      const h = (Math.sin(a * 3 + 1.3) * 0.35 + Math.sin(a * 7 + 0.4) * 0.22 + Math.sin(a * 17 + j) * 0.12 + Math.sin(a * 31 + j * 2.1) * 0.05 + 0.55) * K.hills * Math.sin((j / (M - 1)) * Math.PI * 0.72) ** 1.4;
+      pos.push(Math.cos(a) * r, j === 0 ? -1.5 : Math.max(-1.5, h), Math.sin(a) * r);
+    }
+    for (let j = 0; j < M - 1; j++) for (let i = 0; i < N; i++) { const a = j * N + i, b = j * N + ((i + 1) % N); idx.push(a, a + N, b, b, a + N, b + N); }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    group.add(new THREE.Mesh(g, propMat(K.tall ? 0x5d6a40 : 0x767a4c, { tex: 'grass', scale: 0.06, rough: 1, side: THREE.DoubleSide })));
+  }
+
+  // 道路与路缘
+  const road = new THREE.Mesh(new THREE.PlaneGeometry(900, 8), roadMaterial());
   road.rotation.x = -Math.PI / 2;
-  road.position.set(0, 0.02, 27);
+  road.position.set(0, 0.025, 27);
   road.receiveShadow = true;
   group.add(road);
-  const dash = new THREE.InstancedMesh(new THREE.PlaneGeometry(2.6, 0.22), new THREE.MeshBasicMaterial({ color: 0xf2ead2 }), 40);
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
-  for (let i = 0; i < 40; i++) dash.setMatrixAt(i, m.compose(new THREE.Vector3(-117 + i * 6, 0.035, 27), q, new THREE.Vector3(1, 1, 1)));
-  group.add(dash);
+  if (K.skyline) {
+    const walk = propMat(0xa09a90, { tex: 'paving', rough: 0.95, keep: 0.4 });
+    for (const z of [22.1, 31.9]) { const w = new THREE.Mesh(slab(500, 0.14, 1.8, 0, 0.07, z), walk); w.receiveShadow = true; group.add(w); }
+  }
 
   const blocked = (x: number, z: number, r: number): boolean => {
-    if (Math.abs(z - 27) < 5 + r) return true;
-    const zone = level.zone;
+    if (Math.abs(z - 27) < 6 + r) return true;
     if (zone && Math.abs(x - zone.cx) < zone.hx + 4 + r && Math.abs(z - zone.cz) < zone.hz + 3 + r) return true;
     if (Math.hypot(x - level.truck.pos.x, z - level.truck.pos.z) < 7 + r) return true;
     if (Math.hypot(x - level.spawn.pos.x, z - level.spawn.pos.z) < 5 + r) return true;
-    return Math.abs(x) < 22 && z > -18 && z < 22;
+    return Math.abs(x) < R + 8 && z > -R - 4 && z < 22;
+  };
+  const spot = (r0: number, r1: number, pad: number): { x: number; z: number } | null => {
+    for (let k = 0; k < 40; k++) { const a = rng.range(0, 6.283), r = r0 + (r1 - r0) * Math.sqrt(rng.next()); const x = Math.cos(a) * r, z = Math.sin(a) * r; if (!blocked(x, z, pad)) return { x, z }; }
+    return null;
   };
 
-  // 树：树干 + 两层锥形树冠
-  const nT = detail === 'low' ? 26 : level.theme === 'village' ? 70 : 46;
-  const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.14, 0.2, 1.4, 5), new THREE.MeshLambertMaterial({ color: 0x7a5a3c }), nT);
-  const crown = new THREE.InstancedMesh(level.theme === 'village' ? new THREE.IcosahedronGeometry(1.35, 0) : new THREE.ConeGeometry(1.25, 2.6, 6), new THREE.MeshLambertMaterial({ flatShading: true }), nT * 2);
-  const c = new THREE.Color();
-  const id = new THREE.Quaternion();
-  for (let i = 0; i < nT; i++) {
-    let x = 0, z = 0;
-    for (let k = 0; k < 40; k++) { const a = rng.range(0, 6.283), r = rng.range(19, 72); x = Math.cos(a) * r; z = Math.sin(a) * r; if (!blocked(x, z, 1.5)) break; }
-    const s = rng.range(0.85, 1.6);
-    trunk.setMatrixAt(i, m.compose(new THREE.Vector3(x, 0.7 * s, z), id, new THREE.Vector3(s, s, s)));
-    const rq = new THREE.Quaternion().setFromEuler(new THREE.Euler(rng.range(-0.2, 0.2), rng.range(0, 6), 0));
-    crown.setMatrixAt(i * 2, m.compose(new THREE.Vector3(x, 2.3 * s, z), rq, new THREE.Vector3(s, s, s)));
-    crown.setMatrixAt(i * 2 + 1, m.compose(new THREE.Vector3(x + 0.2, 3.4 * s, z), rq, new THREE.Vector3(s * 0.7, s * 0.7, s * 0.7)));
-    c.setHex(G.tree).offsetHSL(rng.range(-0.03, 0.03), rng.range(-0.08, 0.06), rng.range(-0.05, 0.05));
-    crown.setColorAt(i * 2, c);
-    crown.setColorAt(i * 2 + 1, c.offsetHSL(0, 0, 0.03));
-  }
-  trunk.castShadow = crown.castShadow = true;
-  trunk.receiveShadow = crown.receiveShadow = true;
-  group.add(trunk, crown);
+  const trees: Spot[] = [], tufts: Spot[] = [];
+  for (let i = 0; i < K.trees * (low ? 0.45 : 1); i++) { const p = spot(R + 6, 95, 1.6); if (p) trees.push({ ...p, s: rng.range(0.95, 1.9) }); }
+  for (let i = 0; i < K.grass * (q === 'high' ? 2.2 : low ? 0.25 : 1); i++) { const p = spot(R - 1, 48, 0.2); if (p) tufts.push({ ...p, s: rng.range(0.35, 0.95) }); }
+  group.add(plantTrees(trees, K.tree, K.tall, rng), plantGrass(tufts, K.grassTint, rng), treeLine(K.tree, K.tall, new Rng(level.id.length * 71 + 3)));
 
-  // 远景建筑：复用构件着色器画窗户，只有一次绘制
-  const nB = level.theme === 'city' ? 64 : level.theme === 'lot' ? 40 : 26;
+  // 碎石、砖头散在场地边
+  const stones = Array.from({ length: low ? 40 : 160 }, () => { const a = rng.range(0, 6.283), r = rng.range(R - 5, R + 22), s = rng.range(0.05, 0.3); return { x: Math.cos(a) * r, z: Math.sin(a) * r, y: s * 0.2, ry: rng.range(0, 6), s: [s, s * 0.6, s * 0.8] as [number, number, number] }; }).filter((o) => Math.abs(o.z - 27) > 5);
+  group.add(scatter(new THREE.DodecahedronGeometry(1, 0), propMat(0x9b9184, { tex: 'rubble', rough: 1, keep: 0.5 }), stones));
+
+  // 远景楼群：复用构件着色器画窗户，一次绘制
+  const nB = K.skyline || (level.theme === 'village' ? 16 : 6);
   const bg = new THREE.BoxGeometry(1, 1, 1);
-  const data = new Float32Array(nB * 4);
+  bg.deleteAttribute('uv');
+  const data = new Float32Array(nB * 2 * 4), rest = new Float32Array(nB * 2 * 4);
   bg.setAttribute('iData', new THREE.InstancedBufferAttribute(data, 4));
+  bg.setAttribute('iRest', new THREE.InstancedBufferAttribute(rest, 4));
   const uBg: PieceUniforms = { uStress: { value: 0 }, uNight: u.uNight };
-  const blocks = new THREE.InstancedMesh(bg, pieceMaterial(uBg), nB);
-  const pal = level.theme === 'city' ? [0xb9c2c9, 0xd6c9b2, 0x9fb0bc, 0xcbb49c, 0xa8a3a0] : level.theme === 'works' ? [0x9aa1a0, 0xb08a6c, 0x8c989c] : [0xd9b38c, 0xc98f6d, 0xe2d2b4, 0xb7c2b4];
-  const lots: { x: number; z: number; r: number; h: number; m: THREE.Matrix4; hid: boolean }[] = [];
+  const blocks = new THREE.InstancedMesh(bg, pieceMaterial(uBg, q), nB * 2);
+  const cityish = level.theme === 'city' || level.theme === 'lot';
+  const pal = cityish ? [0xb4b4b0, 0xc9bca4, 0x9fa6aa, 0xbca68c, 0x9c948c, 0xd2ccc0] : level.theme === 'village' ? [0xb98d6a, 0xb5774f, 0xcfc3a8, 0xa9a698] : [0x9aa1a0, 0xa98a70, 0x8c989c];
+  const lots: { x: number; z: number; r: number; h: number; m: THREE.Matrix4; m2: THREE.Matrix4; hid: boolean }[] = [];
+  const m = new THREE.Matrix4(), c = new THREE.Color();
   for (let i = 0; i < nB; i++) {
-    let x = 0, z = 0;
-    const w = rng.range(7, 13), d = rng.range(7, 12);
-    for (let k = 0; k < 60; k++) { const a = rng.range(0, 6.283), r = rng.range(level.theme === 'village' ? 44 : 40, 105); x = Math.cos(a) * r; z = Math.sin(a) * r; if (Math.abs(z - 27) > 12 && !(z > 27 && z < 44 && Math.abs(x) < 26) && !blocked(x, z, 7)) break; }
-    const far = Math.hypot(x, z) / 100;
-    const h = level.theme === 'city' ? rng.range(9, 20) + far * rng.range(0, 34) : level.theme === 'lot' ? rng.range(5, 15) : rng.range(3.4, 7);
-    blocks.setMatrixAt(i, m.compose(new THREE.Vector3(x, h / 2, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.round(rng.range(0, 3)) * (Math.PI / 2)), new THREE.Vector3(w, h, d)));
-    lots.push({ x, z, r: Math.hypot(w, d) / 2 + 1, h, m: m.clone(), hid: false });
-    data.set([36, 0, -1, rng.next()], i * 4); // skin 3：远景立面，按层高排窗
-    blocks.setColorAt(i, c.setHex(pal[Math.floor(rng.range(0, pal.length))]));
+    const w = rng.range(9, 17), d = rng.range(9, 15);
+    const far = i > nB * 0.45;
+    let p = spot(far ? 110 : R + 28, far ? 330 : 115, 8);
+    for (let k = 0; k < 12 && p && ((p.z > 27 && p.z < 46 && Math.abs(p.x) < 28) || lots.some((o) => Math.hypot(o.x - p!.x, o.z - p!.z) < o.r + 7)); k++) p = spot(far ? 110 : R + 28, far ? 330 : 115, 8);
+    p ??= { x: 200 + i * 20, z: -200 };
+    const h = cityish ? 3.1 * Math.round(rng.range(4, 9) + (far ? rng.range(2, 26) : 0)) : level.theme === 'village' ? 3.1 * Math.round(rng.range(1, 2.4)) : 3.1 * Math.round(rng.range(2, 6));
+    const rq = new THREE.Quaternion().setFromAxisAngle(Y, Math.round(rng.range(0, 3)) * (Math.PI / 2));
+    m.compose(new THREE.Vector3(p.x, h / 2, p.z), rq, new THREE.Vector3(w, h, d));
+    blocks.setMatrixAt(i * 2, m);
+    // 屋顶机房
+    const m2 = new THREE.Matrix4().compose(new THREE.Vector3(p.x + rng.range(-2, 2), h + 1.3, p.z + rng.range(-2, 2)), rq, new THREE.Vector3(w * 0.34, 2.6, d * 0.4));
+    blocks.setMatrixAt(i * 2 + 1, m2);
+    lots.push({ ...p, r: Math.hypot(w, d) / 2 + 1, h, m: m.clone(), m2, hid: false });
+    const mat = rng.next() < 0.4 ? 0 : rng.next() < 0.5 ? 1 : 6, sd = rng.next();
+    data.set([30 + mat, 0, -1, sd], i * 8);
+    data.set([mat, 0, -1, sd], i * 8 + 4);
+    rest.set([p.x, h / 2, p.z, 0], i * 8); rest.set([p.x, h, p.z, 0], i * 8 + 4);
+    c.setHex(pal[Math.floor(rng.range(0, pal.length))]);
+    blocks.setColorAt(i * 2, c); blocks.setColorAt(i * 2 + 1, c);
   }
-  blocks.receiveShadow = false;
   blocks.frustumCulled = false;
+  blocks.castShadow = false;
   group.add(blocks);
-
-  // 围挡：警示条纹路障
-  const bar = new THREE.InstancedMesh(new THREE.BoxGeometry(2.2, 0.5, 0.12), new THREE.MeshLambertMaterial({ map: stripeTexture('#f4c021', '#2c2d30') }), 22);
-  const leg = new THREE.InstancedMesh(new THREE.BoxGeometry(0.1, 1, 0.5), new THREE.MeshLambertMaterial({ color: 0xd8d4c8 }), 44);
-  let bi = 0;
-  const putBar = (x: number, z: number, ry: number): void => {
-    if (bi >= 22) return;
-    const rq = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ry);
-    bar.setMatrixAt(bi, m.compose(new THREE.Vector3(x, 0.78, z), rq, new THREE.Vector3(1, 1, 1)));
-    for (const s of [-0.9, 0.9]) leg.setMatrixAt(bi * 2 + (s > 0 ? 1 : 0), m.compose(new THREE.Vector3(x + Math.cos(ry) * s, 0.5, z - Math.sin(ry) * s), rq, new THREE.Vector3(1, 1, 1)));
-    bi++;
-  };
-  for (let i = 0; i < 9; i++) { const x = -20 + i * 5; if (Math.abs(x - level.truck.pos.x) > 5) putBar(x, 21.8, rng.range(-0.08, 0.08)); }
-  for (let i = 0; i < 5; i++) putBar(-23, -12 + i * 6, Math.PI / 2 + rng.range(-0.08, 0.08));
-  if (!level.zone) for (let i = 0; i < 5; i++) putBar(23, -12 + i * 6, Math.PI / 2 + rng.range(-0.08, 0.08));
-  bar.count = bi; leg.count = bi * 2;
-  bar.castShadow = leg.castShadow = true;
-  group.add(bar, leg);
-
-  // 云
-  const cl = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshBasicMaterial({ color: new THREE.Color(mood.horizon).lerp(new THREE.Color(0xffffff), 0.55), fog: false, transparent: true, opacity: 0.85 }), 36);
-  for (let i = 0; i < 12; i++) {
-    const a = rng.range(0, 6.283), r = rng.range(120, 210), y = rng.range(55, 95);
-    for (let k = 0; k < 3; k++) cl.setMatrixAt(i * 3 + k, m.compose(new THREE.Vector3(Math.cos(a) * r + (k - 1) * 11, y + rng.range(-2, 2), Math.sin(a) * r + rng.range(-5, 5)), id, new THREE.Vector3(rng.range(9, 15), rng.range(3, 4.5), rng.range(6, 9))));
+  // 近处的楼补上真实凸出的楼层线脚、女儿墙
+  const near = lots.slice(0, Math.floor(nB * 0.45) + 1), bands: { b: number; m: THREE.Matrix4 }[] = [];
+  near.forEach((b, i) => {
+    const p = new THREE.Vector3(), r = new THREE.Quaternion(), v = new THREE.Vector3();
+    b.m.decompose(p, r, v);
+    for (let y = 3.1; y < b.h + 0.1; y += 3.1) { const last = y > b.h - 0.2; bands.push({ b: i, m: new THREE.Matrix4().compose(new THREE.Vector3(p.x, last ? b.h + 0.3 : y - 0.02, p.z), r, new THREE.Vector3(v.x + (last ? 0.36 : 0.22), last ? 0.7 : 0.16, v.z + (last ? 0.36 : 0.22))) }); }
+  });
+  // 楼下的铺装与绿篱，把楼和路面隔开
+  if (cityish) {
+    const base = near.map((b) => { const p = new THREE.Vector3(), r = new THREE.Quaternion(), v = new THREE.Vector3(); b.m.decompose(p, r, v); return { p, r, v }; });
+    const pad = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.16, 1), propMat(0xa7a196, { tex: 'paving', rough: 0.95, keep: 0.5 }), base.length), hedge = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), propMat(0x4e5f33, { tex: 'grass', rough: 1, keep: 0.6, scale: 1.6 }), base.length * 4);
+    base.forEach(({ p, r, v }, i) => {
+      pad.setMatrixAt(i, m.compose(new THREE.Vector3(p.x, 0.07, p.z), r, new THREE.Vector3(v.x + 5, 1, v.z + 5)));
+      [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([a, b2], j) => hedge.setMatrixAt(i * 4 + j, m.compose(new THREE.Vector3(a * (v.x * 0.28 + 1.2), 0.45, b2 * (v.z / 2 + 1.7)).applyQuaternion(r).add(new THREE.Vector3(p.x, 0, p.z)), r, new THREE.Vector3(v.x * 0.36, 0.75, 0.8))));
+    });
+    pad.receiveShadow = hedge.receiveShadow = true;
+    group.add(pad, hedge);
   }
-  cl.frustumCulled = false;
-  group.add(cl);
+  const band = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), propMat(0xa39e93, { tex: 'concrete', rough: 0.95 }), Math.max(1, bands.length));
+  bands.forEach((o, i) => band.setMatrixAt(i, o.m));
+  band.count = bands.length;
+  band.frustumCulled = false;
+  band.receiveShadow = true;
+  group.add(band);
+
+  // 工地围挡：蓝色彩钢板 + 立柱；没有围挡的地方用混凝土墩和路锥
+  const HX = R + 9.5, zB = -R - 5.5;
+  if (K.hoarding) {
+    const panel: { x: number; z: number; ry: number }[] = [];
+    for (let x = -HX + 1; x < HX; x += 2) panel.push({ x, z: zB, ry: 0 });
+    for (let z = zB + 1; z < 19; z += 2) { panel.push({ x: -HX, z, ry: Math.PI / 2 }); if (!zone) panel.push({ x: HX, z, ry: Math.PI / 2 }); }
+    const keep = panel.filter((o) => !zone || Math.abs(o.x - zone.cx) > zone.hx + 2 || Math.abs(o.z - zone.cz) > zone.hz + 2);
+    group.add(scatter(slab(1.98, 2.1, 0.05, 0, 1.25, 0), propMat(K.hoarding, { tex: 'sheet', rough: 0.55, metal: 0.2, rust: 0.25 }), keep),
+      scatter(merged([slab(0.07, 2.4, 0.07, -1, 1.2, -0.06), slab(2, 0.06, 0.05, 0, 2.28, -0.03), slab(2, 0.24, 0.1, 0, 0.12, 0)]), propMat(0xd8d8d2, { rough: 0.5, metal: 0.3 }), keep));
+  }
+  const jersey = new THREE.Shape();
+  [[-0.3, 0], [-0.3, 0.08], [-0.13, 0.33], [-0.09, 0.82], [0.09, 0.82], [0.13, 0.33], [0.3, 0.08], [0.3, 0]].forEach(([x, y], i) => (i ? jersey.lineTo(x, y) : jersey.moveTo(x, y)));
+  const jg = new THREE.ExtrudeGeometry(jersey, { depth: 1.9, bevelEnabled: false }).translate(0, 0, -0.95).rotateY(Math.PI / 2);
+  const wall: { x: number; z: number; ry: number }[] = [];
+  for (let x = -HX + 2; x < HX - 1; x += 2.1) if (Math.abs(x - level.truck.pos.x) > 5 && Math.abs(x) > 3 && rng.next() < 0.8) wall.push({ x, z: 20.6, ry: rng.range(-0.05, 0.05) });
+  group.add(scatter(jg, propMat(0xb7b3aa, { tex: 'concrete', rough: 0.95 }), wall));
+  const cone = merged([slab(0.42, 0.04, 0.42, 0, 0.02, 0), new THREE.ConeGeometry(0.15, 0.62, 12).translate(0, 0.34, 0)]);
+  const cones = Array.from({ length: 12 }, (_, i) => ({ x: level.truck.pos.x + (i % 2 ? -4.6 : 4.6) + rng.range(-0.3, 0.3), z: 12 + Math.floor(i / 2) * 1.7, ry: rng.range(0, 1) })).filter((o) => !zone || o.x < zone.cx - zone.hx);
+  group.add(scatter(cone, propMat(0xd9481c, { rough: 0.6 }), cones), scatter(new THREE.CylinderGeometry(0.085, 0.105, 0.12, 12).translate(0, 0.38, 0), propMat(0xf2f2ee, { rough: 0.4 }), cones));
+
+  // 路边电线杆与路灯
+  const poles: { x: number; z: number }[] = [];
+  for (let x = -168; x <= 168; x += 28) poles.push({ x: x + 9, z: 32.6 });
+  group.add(scatter(merged([new THREE.CylinderGeometry(0.11, 0.16, 8.6, 8).translate(0, 4.3, 0), slab(1.9, 0.1, 0.1, 0, 7.9, 0), slab(1.4, 0.1, 0.1, 0, 7.2, 0)]), propMat(0x8d8a84, { tex: 'concrete', rough: 0.95 }), poles));
+  const wire: number[] = [];
+  for (let i = 0; i + 1 < poles.length; i++) for (const [dx, y] of [[-0.85, 7.98], [0.85, 7.98], [-0.6, 7.28], [0.6, 7.28]]) for (let k = 0; k < 8; k++) { const f = (t: number): [number, number, number] => [poles[i].x + dx * 0.2 + 28 * t, y - 0.9 * 4 * t * (1 - t), 32.6 + dx]; wire.push(...f(k / 8), ...f((k + 1) / 8)); }
+  group.add(new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(wire, 3)), new THREE.LineBasicMaterial({ color: 0x0b0b0c })));
+  if (K.skyline) {
+    const lamps = [-46, -16, 14, 44].map((x) => ({ x, z: 21.6 }));
+    group.add(scatter(merged([new THREE.CylinderGeometry(0.06, 0.1, 7, 8).translate(0, 3.5, 0), slab(0.09, 0.09, 2, 0, 7, 0.95)]), propMat(0x6d7478, { rough: 0.45, metal: 0.6 }), lamps),
+      scatter(slab(0.26, 0.09, 0.6, 0, 6.95, 1.9), propMat(0xfff0d0, { emissive: 0xffc98a, glow: 30 * SKIES[level.time].night * SKIES[level.time].night }), lamps));
+  }
+
+  // 场地杂物：布局来自 levels/site.ts，与走动时的碰撞一致
+  const props = siteProps(level);
+  group.add(buildSite(props));
+  if (K.skyline) {
+    const cc = [0x9aa1a6, 0x22303f, 0x7d1f1b, 0xd9d9d4, 0x3b4a3e, 0x8a7a5c];
+    group.add(parkedCars(Array.from({ length: low ? 3 : 7 }, (_, i) => ({ x: -46 + i * 13 + rng.range(-2, 2), z: 29.9, ry: Math.PI / 2 + rng.range(-0.03, 0.03), van: rng.next() < 0.35, c: cc[Math.floor(rng.range(0, cc.length))] })).filter((o) => Math.abs(o.x - level.truck.pos.x) > 5)));
+  }
+  const pile = new THREE.SphereGeometry(1, 20, 8, 0, Math.PI * 2, 0, Math.PI / 2);
+  const pp = pile.getAttribute('position');
+  for (let i = 0; i < pp.count; i++) { const k = 1 + 0.14 * Math.sin(pp.getX(i) * 7 + pp.getZ(i) * 5); pp.setXYZ(i, pp.getX(i) * k, pp.getY(i) ** 1.35 * 0.62 * k, pp.getZ(i) * k); }
+  pile.computeVertexNormals();
+  group.add(scatter(pile, propMat(0xb39a72, { tex: 'dirt', rough: 1, scale: 1.4 }), props.filter((o) => o.kind === 'sand').flatMap((o) => [{ x: o.x, z: o.z, s: 1.8, ry: o.ry }, { x: o.x + 0.6, z: o.z - 2.1, s: 1.2, ry: 2 }])));
 
   // 倒塌方向划线区
-  if (level.zone) {
-    const z = level.zone;
+  if (zone) {
     const tex = stripeTexture('rgba(244,192,33,0.0)', 'rgba(244,192,33,0.55)', 128);
-    tex.repeat.set((z.hx * 2) / 3, (z.hz * 2) / 3);
-    const pl = new THREE.Mesh(new THREE.PlaneGeometry(z.hx * 2, z.hz * 2), new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.5, depthWrite: false }));
+    tex.repeat.set((zone.hx * 2) / 3, (zone.hz * 2) / 3);
+    const pl = new THREE.Mesh(new THREE.PlaneGeometry(zone.hx * 2, zone.hz * 2), new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.4, depthWrite: false, toneMapped: false }));
     pl.rotation.x = -Math.PI / 2;
-    pl.position.set(z.cx, 0.04, z.cz);
+    pl.position.set(zone.cx, 0.04, zone.cz);
     group.add(pl);
-    const edge = new THREE.MeshBasicMaterial({ color: 0xffc21a });
-    for (const [w, d, x, zz] of [[z.hx * 2, 0.22, 0, z.hz], [z.hx * 2, 0.22, 0, -z.hz], [0.22, z.hz * 2, z.hx, 0], [0.22, z.hz * 2, -z.hx, 0]]) {
+    const edge = propMat(0xe0a818, { rough: 0.8 });
+    for (const [w, d, x, zz] of [[zone.hx * 2, 0.22, 0, zone.hz], [zone.hx * 2, 0.22, 0, -zone.hz], [0.22, zone.hz * 2, zone.hx, 0], [0.22, zone.hz * 2, -zone.hx, 0]]) {
       const e = new THREE.Mesh(new THREE.PlaneGeometry(w, d), edge);
       e.rotation.x = -Math.PI / 2;
-      e.position.set(z.cx + x, 0.05, z.cz + zz);
+      e.position.set(zone.cx + x, 0.05, zone.cz + zz);
       group.add(e);
     }
   }
@@ -218,9 +337,12 @@ export function buildScenery(level: LevelDef, u: PieceUniforms, detail: 'low' | 
       const hid = Math.hypot(cam.x + dx * t - b.x, cam.z + dz * t - b.z) < wide && cam.y + (at.y - cam.y) * t < b.h + 3;
       if (hid === b.hid) return;
       b.hid = hid;
-      blocks.setMatrixAt(i, hid ? none : b.m);
+      blocks.setMatrixAt(i * 2, hid ? none : b.m);
+      blocks.setMatrixAt(i * 2 + 1, hid ? none : b.m2);
       blocks.instanceMatrix.needsUpdate = true;
+      bands.forEach((o, k) => { if (o.b === i) band.setMatrixAt(k, hid ? none : o.m); });
+      band.instanceMatrix.needsUpdate = true;
     });
   };
-  return { group, mood, sun, reveal };
+  return { group, reveal };
 }
