@@ -398,7 +398,7 @@ export class Play implements HudHost, InputHost {
     this.hud.mode(this.firstPerson() && !s.driving, s.driving, i.touch, i.locked, this.firstPerson() && !i.touch && !i.locked && !i.lockFailed && !this.freeMouse);
     this.hud.update(this.cur, { stress: this.view.stress, drone: this.drone, slow: this.slow, driving: s.driving });
     const it = this.nearItem();
-    if (s.driving) this.hud.setPrompt('下车', 'exit');
+    if (s.driving) this.hud.setPrompt(null); // 右侧面板已有下车键
     else if (it) this.hud.setPrompt(`拿起 ${it.def.name}`, 'hand');
     else if (s.vehicle && !this.drone && dist(s.vehicle.body.p, s.player.pos) < 4) this.hud.setPrompt('开推土机', 'dozer');
     else if (s.nearTruck && !this.drone && s.sim.metrics.demolished > 0.02) this.hud.setPrompt('收工离场', 'truck');

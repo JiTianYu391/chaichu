@@ -37,9 +37,13 @@ const LEVEL = {
   async house(d, o = {}) {
     if (o.walk) {
       const box = await d.ev(() => window.__game.app.play_.s.items[0].body.p);
-      await d.walkTo({ x: 0.2, y: 1, z: 4.2 }, 0.8, 9000);
-      await d.walkTo({ x: box.x, y: 1, z: box.z }, 1.5, 9000);
-      await d.lookAt(box); await d.key('e'); await sleep(300);
+      const taken = () => d.ev(() => window.__game.app.play_.s.items[0].taken);
+      for (let k = 0; k < 3 && !(await taken()); k++) {
+        await d.walkTo({ x: 0.2, y: 1, z: 4.2 }, 0.8, 9000);
+        await d.walkTo({ x: box.x, y: 1, z: box.z }, 1.5, 9000);
+        await d.lookAt(box); await d.key('e'); await sleep(300);
+        if (!(await taken())) { await d.key('r'); await sleep(300); }
+      }
       console.log('  拿到铁盒', await d.ev(() => window.__game.app.play_.s.items[0].taken));
       await d.key('r'); await sleep(200);
     }

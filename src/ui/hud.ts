@@ -158,7 +158,12 @@ export class Hud {
   /** at：无人机视角下跟随鼠标的像素位置；第一人称固定在准星下方 */
   aimInfo(text: string, ok: boolean, at: { x: number; y: number } | null = null): void {
     const st = this.info.style;
-    if (at) { const w = this.info.offsetWidth; st.left = `${Math.min(at.x + 18, innerWidth - w - 12)}px`; st.top = `${at.y + 20}px`; } else if (st.left) st.left = st.top = '';
+    if (at) {
+      // 靠近右侧时让开工具面板，改到光标左边
+      const w = this.info.offsetWidth, p = this.panel.hidden ? null : this.panel.getBoundingClientRect();
+      const edge = p && at.y + 50 > p.top && at.y + 20 < p.bottom ? p.left : innerWidth;
+      st.left = `${at.x + 18 + w > edge - 8 ? Math.max(12, at.x - w - 14) : at.x + 18}px`; st.top = `${at.y + 20}px`;
+    } else if (st.left) st.left = st.top = '';
     if (this.info.textContent !== text) this.info.textContent = text; this.info.classList.toggle('no', !ok);
   }
 

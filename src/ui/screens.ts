@@ -116,7 +116,7 @@ function jobs(u: UiHost, el: HTMLElement, pick?: string): void {
       h('div', null, h('dt', null, '限时'), h('dd', null, cur.alarm ? `警报后 ${cur.alarm} 秒` : '不限时')),
       h('div', null, h('dt', null, '邻楼'), h('dd', null, cur.neighborCost ? `损坏按比例赔，最高 ${money(cur.neighborCost)}` : '周围没有要保护的楼'))),
     h('h3', null, '目标'),
-    h('ul', { class: 'req' }, cur.goals.map((g) => h('li', null, icon('check'), g.text)), cur.extras.map((g) => h('li', { class: 'ex' }, icon('star'), g.text, h('em', null, `+${money(g.reward ?? 0)}`)))),
+    h('ul', { class: 'req' }, cur.goals.map((g) => h('li', null, h('i', { class: 'sq' }), g.text)), cur.extras.map((g) => h('li', { class: 'ex' }, icon('star'), g.text, h('em', null, `+${money(g.reward ?? 0)}`)))),
     rec ? h('p', { class: 'best' }, `做过 ${rec.plays} 次 · 最多赚 ${money(rec.bestNet)} · 最高拆除 ${Math.floor(rec.bestPercent * 100)}%${rec.bestTime ? ` · 最快 ${Math.round(rec.bestTime)} 秒离场` : ''}`) : null,
     h('div', { class: 'cta' }, button('合同列表', () => el.closest('.terminal')?.classList.remove('detail'), { cls: 'ghost onlyphone', icon: 'back' }), button(open ? '出发' : '还没开放', () => u.play(cur.id, false), { cls: 'primary big', icon: open ? 'truck' : 'lock', disabled: !open, id: 'go' })));
   el.append(list, detail);
