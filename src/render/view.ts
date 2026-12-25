@@ -12,6 +12,8 @@ import { chargeInHand, chargeModel, dozerModel, hammerModel, itemModel, ladderMo
 import { DecorRenderer, autoDecor, placedDecor } from './decor';
 import { Breaker, Crane, disposeTree, label } from './props';
 import { Recorder } from './recorder';
+import { SEA_LEVEL, quayOf } from '../levels/site';
+import { ripple, waterClock, waterReset } from './water';
 import { buildScenery } from './scenery';
 import { aces, propMat, setMatQuality } from './mats';
 import { CloudSky, noise } from './sky';
@@ -87,6 +89,7 @@ export class View {
 
   constructor(private renderer: THREE.WebGLRenderer, readonly s: Session, readonly quality: Quality, rec?: Recorder) {
     setMatQuality(quality);
+    waterReset();
     this.pieces = new PieceRenderer(this.scene, Math.max(600, s.sim.pieces.length + 400), quality);
     const sc = buildScenery(s.level, this.pieces.uniforms);
     this.reveal = sc.reveal;
@@ -111,6 +114,7 @@ export class View {
     this.setupShadow();
     this.fx = new Effects(quality, sky.ambient, sky.sunColor, sky.sun, sky.p.exposure, clamp(Math.cbrt(s.sim.metrics.total / 250_000), 0.7, 4));
     if (hd) this.fx.fluid = this.dust = this.makeDust(quality, sky);
+    this.fx.setWater(s.level.water ? quayOf(s.level) : null);
     this.scene.add(this.fx.group);
     this.rec = rec ?? new Recorder(s.sim);
 
@@ -265,6 +269,10 @@ export class View {
   private play(e: FxEvent): void {
     const d = this.camPos.distanceTo(V(e.pos));
     const side = (): number => clamp(V(e.pos).sub(this.camPos).normalize().dot(new THREE.Vector3(1, 0, 0).applyQuaternion(this.cam.quaternion)) * 1.6, -1, 1);
+    const quay = quayOf(this.s.level), W = this.s.level.water;
+    if (quay !== null && e.t !== 'splash' && e.pos.x > quay && e.pos.y < SEA_LEVEL) return; // 水下的动静看不见
+    if (e.t === 'splash') { const k = clamp((Math.log10(Math.max(10, e.mass * e.v)) - 2.2) / 1.2, 0, 3); if (k > 0.1) { ripple(e.pos.x, e.pos.z, k); this.fx.splash(e.pos, k); if (k > 1.6) this.shake.rumble(k * 0.12, d, 40); } return; }
+    if (e.t === 'impact' && W && !W.sea && e.pos.y < 0.8 && Math.abs(e.pos.x - W.cx) < W.hx - 2.5 && Math.abs(e.pos.z - W.cz) < W.hz - 2.5) { const k = clamp(Math.log10(Math.max(10, e.energy)) - 2.6, 0, 3); if (k > 0.25) { ripple(e.pos.x, e.pos.z, k); this.fx.splash({ x: e.pos.x, y: 0.05, z: e.pos.z }, k * 0.7); } return; }
     if (e.t === 'explosion') { this.fx.explosion(e.pos, e.power); if (e.power > 1) this.fx.billow(e.pos, 'concrete', e.pos, 0.35 + e.power * 0.08); this.shake.impulse(0.55 + e.power * 0.13, d, 75, side()); }
     else if (e.t === 'break') {
       const s = clamp(e.size, 0.3, 2.6);
@@ -668,6 +676,7 @@ export class View {
 
   frame(dt: number, alpha: number, fxDt = dt): void {
     this.time += dt;
+    waterClock(this.replay ? dt : fxDt);
     this.frames++;
     if (this.previewT >= 0) this.previewT += dt;
     if (this.replay) this.stepReplay(dt);

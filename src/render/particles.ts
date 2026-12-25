@@ -54,12 +54,12 @@ class Cloud {
     const m = new THREE.ShaderMaterial({
       uniforms, transparent: true, depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
       vertexShader: /* glsl */ `
-        attribute vec3 aCol; attribute vec3 aDat; varying vec3 vC; varying vec2 vD; varying vec3 vG; uniform float uScale;
+        attribute vec3 aCol; attribute vec3 aDat; varying vec3 vC; varying vec2 vD; varying vec3 vG; uniform float uScale, uQuay;
         void main(){ vC = aCol; vD = aDat.yz; vec4 mv = modelViewMatrix * vec4(position, 1.0);
           float near = -mv.z, s = aDat.x;
           ${additive ? '' : 'vD.x *= smoothstep(0.2, 0.6 + 0.3 * s, near);'}
           // 片元离地高度 = 中心高度 + 屏幕偏移换回世界竖直方向，用来让烟尘贴地处渐隐，不留一刀切的边
-          vG = vec3(position.y / max(0.01, s), viewMatrix[1][0], viewMatrix[1][1]);
+          vG = vec3((position.y - (position.x > uQuay ? -1.75 : 0.0)) / max(0.01, s), viewMatrix[1][0], viewMatrix[1][1]);
           gl_Position = projectionMatrix * mv; gl_PointSize = aDat.y <= 0.0 ? 0.0 : min(1000.0, s * uScale / max(0.3, near)); }`,
       fragmentShader: additive ? /* glsl */ `
         varying vec3 vC; varying vec2 vD; uniform float uGain;
@@ -120,7 +120,7 @@ class Cloud {
       n++;
       this.vel[o] *= k; this.vel[o + 1] = this.vel[o + 1] * k + this.lift * dt; this.vel[o + 2] *= k;
       this.pos[o] += this.vel[o] * dt;
-      this.pos[o + 1] = Math.max(0.05, this.pos[o + 1] + this.vel[o + 1] * dt);
+      this.pos[o + 1] = Math.max(this.pos[o] > SEA.quay ? -1.65 : 0.05, this.pos[o + 1] + this.vel[o + 1] * dt);
       this.pos[o + 2] += this.vel[o + 2] * dt;
       const t = 1 - this.life[i] / this.max[i];
       this.dat[o] = this.s0[i] + (this.s1[i] - this.s0[i]) * Math.sqrt(t);
@@ -136,6 +136,9 @@ class Cloud {
 
   clear(): void { this.life.fill(0); for (let i = 0; i < this.cap; i++) this.dat[i * 3 + 1] = 0; this.alive = 1; this.update(0.0001); }
 }
+
+/** 码头边缘的 x：外面是海，碎屑落到水面就没了 */
+const SEA = { quay: 1e9 };
 
 /** 只做视觉的小碎屑：弹道 + 落地停留后消失，不进物理引擎 */
 class Bits {
@@ -184,7 +187,7 @@ class Bits {
       this.v[o + 1] -= 9.8 * dt;
       for (let k = 0; k < 3; k++) this.p[o + k] += this.v[o + k] * dt;
       const h = this.size[i] * 0.35;
-      if (this.p[o + 1] < h) {
+      if (this.p[o] > SEA.quay) { if (this.p[o + 1] < -1.7) this.life[i] = 0; } else if (this.p[o + 1] < h) {
         this.p[o + 1] = h;
         this.v[o + 1] = Math.abs(this.v[o + 1]) > 1 ? -this.v[o + 1] * 0.3 : 0;
         this.v[o] *= 0.6; this.v[o + 2] *= 0.6; this.r[o + 2] *= 0.5;
@@ -206,12 +209,14 @@ const DUST: Record<string, number> = { brick: 0xc99a80, concrete: 0xcfcdc8, stee
 
 export class Effects {
   readonly group = new THREE.Group();
-  private uni = { uScale: { value: 800 }, uAmb: { value: new THREE.Color(1, 1, 1) }, uSunC: { value: new THREE.Color(1, 1, 1) }, uSunV: { value: new THREE.Vector3(0, 1, 0) }, uN: { value: puffNoise() }, uGain: { value: 1 } };
+  private uni = { uScale: { value: 800 }, uQuay: { value: 1e9 }, uAmb: { value: new THREE.Color(1, 1, 1) }, uSunC: { value: new THREE.Color(1, 1, 1) }, uSunV: { value: new THREE.Vector3(0, 1, 0) }, uN: { value: puffNoise() }, uGain: { value: 1 } };
   /** 中、高画质的三维流体烟尘；有它时大团的尘都交给它，贴片只画手边的小尘 */
   fluid: DustSim | null = null;
   readonly dust: Cloud;
   /** 大体量倒塌的滚滚尘云：单独一池，不会被零碎小尘挤掉 */
   readonly billows: Cloud;
+  /** 溅起的水：有重力，散得快 */
+  private spray: Cloud | null = null;
   private quota = 0;
   readonly fire: Cloud;
   readonly bits: Bits;
@@ -238,6 +243,14 @@ export class Effects {
       this.group.add(l);
       this.lights.push({ l, t: 0 });
     }
+  }
+
+  /** 有水的关卡：给出码头边缘（没有海为 null） */
+  setWater(quay: number | null): void {
+    SEA.quay = this.uni.uQuay.value = quay ?? 1e9;
+    this.spray = new Cloud(this.density > 0.5 ? 420 : 160, false, this.uni);
+    this.spray.lift = -8.5; this.spray.drag = 0.7;
+    this.group.add(this.spray.points);
   }
 
   setViewport(h: number, fov: number): void { this.uni.uScale.value = h / (2 * Math.tan((fov * Math.PI) / 360)); }
@@ -307,6 +320,18 @@ export class Effects {
     }
   }
 
+  /** 水花：中间冲起一根水柱，外圈一片往外翻的水幕，落回水面后留一层薄雾 */
+  splash(p: V3, k: number): void {
+    if (!this.spray) return;
+    const v = 3 + k * 2.9, white = new THREE.Color(0xe3ecec), mist = new THREE.Color(0xcdd8d8);
+    for (let i = this.n(14 + k * 26); i > 0; i--) {
+      const a = rnd(0, 6.283), jet = Math.random() < 0.4, out = (jet ? rnd(0, 0.18) : rnd(0.35, 0.7)) * v, R = jet ? 0.3 : 0.4 + k * 0.55;
+      this.spray.emit({ x: p.x + Math.cos(a) * R, y: p.y + 0.1, z: p.z + Math.sin(a) * R }, { x: Math.cos(a) * out, y: (jet ? rnd(0.7, 1.35) : rnd(0.45, 0.8)) * v, z: Math.sin(a) * out }, rnd(0.7, 1.2) + k * 0.35, 0.16 + 0.1 * k, rnd(0.5, 1) * (0.7 + k * 0.6), rnd(0.4, 0.75), white);
+    }
+    for (let i = this.n(2 + k * 4); i > 0; i--) { const a = rnd(0, 6.283); this.dust.emit({ x: p.x + Math.cos(a) * k, y: p.y + 0.6, z: p.z + Math.sin(a) * k }, { x: Math.cos(a) * v * 0.35, y: rnd(0.3, 0.8), z: Math.sin(a) * v * 0.35 }, rnd(1.6, 3), 0.8 + k * 0.4, 2.2 + k * 1.5, rnd(0.08, 0.16), mist); }
+    this.debris({ x: p.x, y: p.y + 0.3, z: p.z }, 0xdfe9ea, 8 + k * 10, v * 0.8, 0.05 + 0.02 * k);
+  }
+
   sparks(p: V3, n: V3, count: number): void {
     this.c.setHex(0xffc060);
     for (let i = this.n(count) + 2; i > 0; i--) this.fire.emit(p, { x: n.x * 4 + rnd(-3, 3), y: n.y * 4 + rnd(-1, 5), z: n.z * 4 + rnd(-3, 3) }, rnd(0.15, 0.45), 0.09, 0.02, 1, this.c);
@@ -335,6 +360,7 @@ export class Effects {
     this.billows.update(dt);
     this.dust.update(dt);
     this.fire.update(dt);
+    this.spray?.update(dt);
     this.bits.update(dt);
     for (const l of this.lights) {
       l.t = Math.max(0, l.t - dt * 4.5);
@@ -342,11 +368,11 @@ export class Effects {
     }
   }
 
-  clear(): void { this.fluid?.clear(); this.billows.clear(); this.dust.clear(); this.fire.clear(); this.bits.clear(); }
+  clear(): void { this.spray?.clear(); this.fluid?.clear(); this.billows.clear(); this.dust.clear(); this.fire.clear(); this.bits.clear(); }
 
   dispose(): void {
     this.uni.uN.value.dispose();
-    for (const c of [this.billows, this.dust, this.fire]) { c.points.geometry.dispose(); (c.points.material as THREE.Material).dispose(); }
+    for (const c of [this.billows, this.dust, this.fire, ...(this.spray ? [this.spray] : [])]) { c.points.geometry.dispose(); (c.points.material as THREE.Material).dispose(); }
     this.bits.mesh.geometry.dispose();
     (this.bits.mesh.material as THREE.Material).dispose();
     this.bits.mesh.dispose();

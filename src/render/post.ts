@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import type { DustSim } from './dust';
+import { WATER_GLSL, waterUniforms } from './water';
 
 /** 只在最后画的界面标记（标签、准星框、弧线）所在的层，不参与调色和遮蔽 */
 export const OVERLAY = 1;
@@ -52,6 +53,32 @@ void main(){ vec3 c = S(vec2(0.0)) * 0.125; c += (S(vec2(-1.0, -1.0)) + S(vec2(1
 const UP = /* glsl */ `${H} uniform sampler2D uT; uniform vec2 uPx;
 void main(){ vec3 c = textureLod(uT, vUv, 0.0).rgb * 4.0; for (int i = 0; i < 4; i++) { vec2 o = i == 0 ? vec2(1.0, 0.0) : i == 1 ? vec2(-1.0, 0.0) : i == 2 ? vec2(0.0, 1.0) : vec2(0.0, -1.0); c += textureLod(uT, vUv + o * uPx, 0.0).rgb * 2.0; } for (int i = 0; i < 4; i++) c += textureLod(uT, vUv + vec2(i < 2 ? 1.0 : -1.0, i % 2 == 0 ? 1.0 : -1.0) * uPx, 0.0).rgb; gl_FragColor = vec4(c / 16.0, 0.55); }`;
 
+/**
+ * 水面倒影：材质已经按菲涅尔反射了天空，这里沿反射方向在屏幕深度里步进，撞到建筑就换成建筑的颜色。
+ * 只有写了反射权重（alpha < 1）的像素才算；步长逐级放大，撞上后二分收紧。
+ */
+const SSR = /* glsl */ `
+uniform mat4 uCamW; ${WATER_GLSL}
+vec2 scr(vec3 p){ return p.xy / (-p.z * uTan) * 0.5 + 0.5; }
+vec3 mirror(vec3 c, float wet, float z, vec3 vdir, float len){
+  vec3 P = vdir * z * len, W = (uCamW * vec4(P, 1.0)).xyz, D = mat3(uCamW) * vdir; float far = z * len;
+  vec4 w = waves(W.xz, W.y < -0.5 ? 1.0 : 0.3, far * 0.0011 / sqrt(max(-D.y, 0.02)));
+  vec3 n = normalize(vec3(-w.x, 1.0, -w.y)), R = reflect(D, n); if (R.y < 0.02) { R.y = 0.04 - R.y; R = normalize(R); }
+  float F = 0.02 + 0.98 * pow(1.0 - clamp(dot(-D, normalize(R - D)), 0.0, 1.0), 5.0); if (F * wet < 0.02) return c;
+  vec3 r = R * mat3(uCamW); // 世界 → 视空间（正交阵的转置）
+  float t = 0.25 + far * 0.004, k = 1.0 + 0.45 * hash(gl_FragCoord.xy), a = 0.0, hit = 0.0; t *= k; vec2 uv = vUv;
+  for (int i = 0; i < SSR_STEPS; i++) {
+    vec3 q = P + r * t; if (q.z > -0.2) break; uv = scr(q); if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) break;
+    float d = -q.z - textureLod(uZ, uv, 0.0).r;
+    if (d > 0.0) { if (d < (t - a) * 1.6 + 0.6) hit = 1.0; if (hit > 0.5) break; }
+    a = t; t *= SSR_GROW;
+  }
+  if (hit < 0.5) return c;
+  for (int i = 0; i < 5; i++) { float m = (a + t) * 0.5; vec3 q = P + r * m; if (-q.z - textureLod(uZ, scr(q), 0.0).r > 0.0) t = m; else a = m; }
+  uv = scr(P + r * t); vec2 e = smoothstep(vec2(0.0), vec2(0.08), uv) * smoothstep(vec2(0.0), vec2(0.08), 1.0 - uv);
+  return mix(c, min(textureLod(uC, uv, 0.0).rgb, vec3(60.0)), F * wet * e.x * e.y / (1.0 + 14.0 * w.z));
+}`;
+
 /** 合成：遮蔽 → 大气透视 → 烟尘 → 辉光 → 曝光与色调 */
 const COMP = /* glsl */ `${H}
 uniform sampler2D uC, uD, uAO, uZ, uDust, uBloom; uniform vec2 uNF, uHalf, uTan; uniform vec3 uFogC, uSunC, uSunV, uUpV; uniform float uFogK, uFall, uCamY, uExp, uHasDust, uTime, uGlow, uSat;
@@ -69,11 +96,13 @@ vec3 agx(vec3 c){
   return pow(max(O * c, vec3(0.0)), vec3(2.2));
 }
 float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+${SSR}
 void main(){
-  vec3 c = textureLod(uC, vUv, 0.0).rgb; float d = textureLod(uD, vUv, 0.0).r, z = d >= 1.0 ? 5e4 : lin(d);
+  vec4 C = textureLod(uC, vUv, 0.0); vec3 c = C.rgb; float wet = clamp(1.0 - C.a, 0.0, 1.0); float d = textureLod(uD, vUv, 0.0).r, z = d >= 1.0 ? 5e4 : lin(d);
   vec3 ray = vec3((vUv * 2.0 - 1.0) * uTan, -1.0); float len = length(ray); vec3 dir = ray / len;
   if (d < 1.0) {
-    float a = fit(uAO, z).r; float y = dot(c, vec3(0.2126, 0.7152, 0.0722)) * uExp;
+    if (wet > 0.03) c = mirror(c, wet, z, dir, len);
+    float a = mix(fit(uAO, z).r, 1.0, wet); float y = dot(c, vec3(0.2126, 0.7152, 0.0722)) * uExp;
     a = mix(a, 1.0, 0.45 * smoothstep(0.35, 1.6, y)); // 大太阳直射的面，遮蔽只压环境光那部分
     vec3 al = clamp(c * uExp, 0.0, 0.8); c *= max(vec3(a), ((a * (2.0404 * al - 0.3324) + (-4.7951 * al + 0.6417)) * a + (2.7552 * al + 0.6903)) * a);
     // 大气透视：贴地浓、往上淡；朝太阳方向带暖光
@@ -145,8 +174,9 @@ export class Post {
       blur: mk(BLUR, { uT: null, uStep: V() }),
       down: mk(DOWN, { uT: null, uPx: V(), uFirst: 0 }),
       up: mk(UP, { uT: null, uPx: V() }, {}, { transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor }),
-      comp: mk(COMP, { uC: null, uD: null, uAO: null, uZ: null, uDust: null, uBloom: null, uNF: V(), uHalf: V(), uTan: V(), uFogC: V3(), uSunC: V3(), uSunV: V3(), uUpV: V3(), uFogK: 0, uFall: 0.011, uCamY: 0, uExp: 1, uHasDust: 0, uTime: 0, uGlow: 0.05, uSat: 1.2 }),
+      comp: mk(COMP, { uCamW: new THREE.Matrix4(), uC: null, uD: null, uAO: null, uZ: null, uDust: null, uBloom: null, uNF: V(), uHalf: V(), uTan: V(), uFogC: V3(), uSunC: V3(), uSunV: V3(), uUpV: V3(), uFogK: 0, uFall: 0.011, uCamY: 0, uExp: 1, uHasDust: 0, uTime: 0, uGlow: 0.05, uSat: 1.2 }, { SSR_STEPS: q === 'high' ? 34 : 20, SSR_GROW: q === 'high' ? '1.19' : '1.36' }),
     };
+    Object.assign(this.m.comp.uniforms, waterUniforms());
   }
 
   private resize(w: number, h: number): void {
@@ -191,6 +221,7 @@ export class Post {
     c.uC.value = main.texture; c.uD.value = main.depthTexture; c.uAO.value = this.ao.texture; c.uZ.value = this.z.texture; c.uDust.value = cloud; c.uBloom.value = this.mips[0].texture;
     c.uNF.value.set(cam.near, cam.far); c.uHalf.value.set(1 / hw, 1 / hh); c.uTan.value.set(tx, ty);
     c.uFogC.value.set(L.fog.r, L.fog.g, L.fog.b); c.uSunC.value.set(L.sun.r, L.sun.g, L.sun.b); c.uSunV.value.copy(L.sunDir).transformDirection(cam.matrixWorldInverse); c.uUpV.value.set(0, 1, 0).transformDirection(cam.matrixWorldInverse);
+    c.uCamW.value.copy(cam.matrixWorld);
     c.uFogK.value = L.fogK; c.uCamY.value = Math.max(0, cam.matrixWorld.elements[13]); c.uExp.value = L.exposure; c.uHasDust.value = has ? 1 : 0; c.uTime.value = this.t; c.uGlow.value = 0.045 + 0.05 * L.night;
     this.pass(m.comp, null);
     // 标签、选中框直接画在成品上

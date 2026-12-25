@@ -37,6 +37,8 @@ export interface Piece {
   tint?: number;
   skin?: string;
   mass: number;
+  /** 已经没入水中 */
+  wet?: boolean;
 }
 
 export interface Body {
@@ -62,6 +64,8 @@ export interface Body {
   rest: StaticSystem | null;
   restDone: boolean;
   isBall: boolean;
+  /** 没入水中的质量比例 */
+  wet: number;
   /** 车辆：撞击按工具处理 */
   isVehicle: boolean;
   /** 可拾取物品 */
@@ -138,6 +142,8 @@ export type FxEvent =
   | { t: 'crack'; pos: V3; mat: MatId; util: number }
   | { t: 'explosion'; pos: V3; power: number }
   | { t: 'hit'; pos: V3; normal: V3; mat: MatId; tool: 'hammer' | 'breaker' | 'ball' }
+  /** 落水：mass 是入水那块的质量，v 是入水速度 */
+  | { t: 'splash'; pos: V3; mass: number; v: number }
   | { t: 'collapse'; pos: V3; mass: number };
 
 export interface Charge {
@@ -177,6 +183,8 @@ export interface SimOptions {
   groundHalf?: number;
   /** 固定不动的凸体（土坡、瓦砾堆）的顶点 */
   solids?: Float32Array[];
+  /** 码头外的海：x 大于 quay 的地方是水，水面 level，海床 bed */
+  sea?: { quay: number; level: number; bed: number };
   /** 构件耐打倍数：工具与爆破的伤害除以它 */
   tough?: number;
 }
@@ -259,7 +267,14 @@ export class Simulation {
     const gh = opt.groundHalf ?? 260;
     const gb = this.world.createRigidBody(R.RigidBodyDesc.fixed());
     this.pivot = gb;
-    this.world.createCollider(R.ColliderDesc.cuboid(gh, 1, gh).setTranslation(0, -1, 0).setFriction(0.8), gb);
+    const sea = (this.sea = opt.sea ?? null);
+    if (sea) {
+      // 码头一块、海床一块；岸边一道矮护坎
+      const D = 1 - sea.bed, w = (gh + sea.quay) / 2;
+      this.world.createCollider(R.ColliderDesc.cuboid(w, D / 2, gh).setTranslation(sea.quay - w, -D / 2, 0).setFriction(0.8), gb);
+      this.world.createCollider(R.ColliderDesc.cuboid(gh, 1, gh).setTranslation(0, sea.bed - 1, 0).setFriction(0.8), gb);
+      this.world.createCollider(R.ColliderDesc.cuboid(0.55, 0.17, 90).setTranslation(sea.quay - 0.4, 0.17, 0).setFriction(0.8), gb);
+    } else this.world.createCollider(R.ColliderDesc.cuboid(gh, 1, gh).setTranslation(0, -1, 0).setFriction(0.8), gb);
 
     for (const pts of opt.solids ?? []) { const d = R.ColliderDesc.convexHull(pts); if (d) this.world.createCollider(d.setFriction(0.9), gb); }
 
@@ -303,7 +318,7 @@ export class Simulation {
       id: this.nextBody++, rb, dynamic, pieces: [], mass: 0,
       p: v3(p.x, p.y, p.z), q: { ...q }, pp: v3(p.x, p.y, p.z), pq: { ...q },
       lv: v3(), av: v3(), awake: dynamic, still: 0, supports: new Map(), dirty: false,
-      rest: null, restDone: false, isBall: false, isVehicle: false, item: null, born: this.tick, calm: false, nudges: 0, press: 0, dv: 0, hinge: null, flight: null,
+      rest: null, restDone: false, isBall: false, wet: 0, isVehicle: false, item: null, born: this.tick, calm: false, nudges: 0, press: 0, dv: 0, hinge: null, flight: null,
     };
     this.bodies.push(b);
     return b;
@@ -1423,9 +1438,10 @@ export class Simulation {
           const big = b.pieces.length > 5;
           const calm = sp < 0.55 && Math.abs(kick + 9.81 * DT) > 0.02 && !slender && (!big || b.still > 240);
           if (big && b.still < 300) b.rb.wakeUp();
-          if (calm !== b.calm) { b.calm = calm; b.rb.setLinearDamping(calm ? 3 : 0.05); b.rb.setAngularDamping(calm ? 5 : b.pieces.length === 1 ? 0.6 : 0.15); }
+          if (calm !== b.calm) { b.calm = calm; this.damp(b); }
         }
       }
+      if (this.sea && b.awake && p.x > this.sea.quay - 40 && p.y < 45) this.soak(b);
       if (p.y < -20 || Math.abs(p.x) > 240 || Math.abs(p.z) > 240) dead.push(b);
     }
     for (const b of buckled) for (const pc of [...b.pieces]) if (pc.member) this.hurt(pc.member, 2, 'load');
@@ -1440,6 +1456,30 @@ export class Simulation {
         this.killPiece(pc);
       }
     }
+  }
+
+  private damp(b: Body): void {
+    b.rb.setLinearDamping((b.calm ? 3 : 0.05) + 1.9 * b.wet);
+    b.rb.setAngularDamping((b.calm ? 5 : b.pieces.length === 1 ? 0.6 : 0.15) + 1.6 * b.wet);
+  }
+
+  private sea: SimOptions['sea'] | null = null;
+  /** 落水：第一次没过水面的构件溅起水花；水里阻力大，沉得慢 */
+  private soak(b: Body): void {
+    const S = this.sea!;
+    let m = 0, best: { pos: V3; mass: number; v: number } | null = null;
+    for (const pc of b.pieces) {
+      const c = this.piecePos(pc);
+      if (c.x < S.quay || c.y > S.level) continue;
+      m += pc.mass;
+      if (pc.wet) continue;
+      pc.wet = true;
+      const w = b.av, r = sub(c, b.p), v = Math.hypot(b.lv.x + w.y * r.z - w.z * r.y, b.lv.y + w.z * r.x - w.x * r.z, b.lv.z + w.x * r.y - w.y * r.x);
+      if (v > 1 && (!best || pc.mass * v > best.mass * best.v)) best = { pos: v3(c.x, S.level, c.z), mass: pc.mass, v };
+    }
+    if (best) this.fx.push({ t: 'splash', ...best });
+    const k = b.mass > 0 ? Math.min(1, m / b.mass) : 0;
+    if (Math.abs(k - b.wet) > 0.04 || (k === 0) !== (b.wet === 0)) { b.wet = k; if (!b.isVehicle && !b.isBall) this.damp(b); }
   }
 
   /** 被上方断开的结构压着的残墙、残柱：压应力过大就逐渐压酥，直到塌掉 */
@@ -2033,7 +2073,7 @@ export const plateFactor = (d: MemberDef): number => clamp((Math.min(d.half.x, d
 /** 构件抗撞能力（N）：最小截面 × 抗剪/抗拉强度 */
 function impactCap(d: MemberDef, mat: Material): number {
   const s = [d.half.x * 2, d.half.y * 2, d.half.z * 2].sort((a, b) => a - b);
-  return Math.max(20000, s[0] * s[1] * 0.5 * (mat.ft + mat.fv) * 1.1 * (d.fill ?? 1));
+  return Math.max(20000, s[0] * s[1] * 0.5 * (mat.ft + mat.fv) * 1.1 * (d.fill ?? 1)) * (d.hard ?? 1);
 }
 
 function chunkCap(pc: Piece): number {

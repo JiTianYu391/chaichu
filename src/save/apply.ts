@@ -4,6 +4,9 @@ import type { Settlement } from '../economy/settle';
 import { TOOLS, type ToolId, nextPrice } from '../economy/tools';
 import type { SaveData } from './schema';
 
+/** 本次做到的附加目标，按位 */
+export const extrasBits = (st: Settlement): number => st.goals.filter((g) => !g.main).reduce((b, g, i) => b | (g.ok ? 1 << i : 0), 0);
+
 /**
  * 发放结算奖励。以作业编号去重：同一编号无论调用几次只生效一次。
  */
@@ -11,6 +14,7 @@ export function applySettlement(s: SaveData, st: Settlement, alarmTime = 0): Sav
   if (s.settledRuns.includes(st.runId)) return s;
   if (isEndless(st.levelId)) return applyEndless(s, st);
   const prev = s.levels[st.levelId] ?? { plays: 0, stars: 0, bestNet: 0, bestPercent: 0, bestTime: 0 };
+  const got = (prev.got ?? 0) | extrasBits(st), sum = st.success ? 1 + (got & 1) + ((got >> 1) & 1) : 0;
   return {
     ...s,
     money: Math.max(0, s.money + st.net),
@@ -18,7 +22,8 @@ export function applySettlement(s: SaveData, st: Settlement, alarmTime = 0): Sav
       ...s.levels,
       [st.levelId]: {
         plays: prev.plays + 1,
-        stars: Math.max(prev.stars, st.stars),
+        stars: Math.max(prev.stars, st.stars, sum),
+        got,
         bestNet: Math.max(prev.bestNet, st.net),
         bestPercent: Math.max(prev.bestPercent, st.percent),
         bestTime: st.success && alarmTime > 0 ? (prev.bestTime > 0 ? Math.min(prev.bestTime, alarmTime) : alarmTime) : prev.bestTime,

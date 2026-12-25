@@ -29,6 +29,8 @@ export interface MemberDef {
   cut?: number;
   /** 实心率：格构件外包尺寸很大、里面是空的，重量按这个比例折算 */
   fill?: number;
+  /** 抗撞倍数：配筋特别密的构件（安全壳） */
+  hard?: number;
   /** 碰撞盒顶部缩短量：柱头与楼板体积重叠的部分不参与碰撞 */
   trimTop?: number;
   /** 楼板碰撞盒四边内收量：失去支座后柱子会冲切穿过，楼板落入跨内 */

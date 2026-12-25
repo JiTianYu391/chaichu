@@ -130,7 +130,7 @@ export function plantGrass(spots: Spot[], color: number, rng: Rng): THREE.Instan
 }
 
 /** 远处的林带：几圈带树影轮廓的立面，遮住空荡荡的地平线。town：城里只留最远一圈，近处的林带会横在街上 */
-export function treeLine(color: number, tall: boolean, rng: Rng, R = 14, town = false): THREE.Mesh {
+export function treeLine(color: number, tall: boolean, rng: Rng, R = 14, town = false, /** 海边：岸壁以东不长树 */ east = Infinity): THREE.Mesh {
   const c = document.createElement('canvas');
   c.width = 2048; c.height = 128;
   const g = c.getContext('2d')!;
@@ -163,7 +163,7 @@ export function treeLine(color: number, tall: boolean, rng: Rng, R = 14, town = 
       p.setXYZ(i, p.getX(i) * f, p.getY(i) * y, p.getZ(i) * f);
       uv.setX(i, uv.getX(i) * rep + off); n.setXYZ(i, n.getX(i) * -0.35, 0.94, n.getZ(i) * -0.35);
     }
-    for (let i = 0; i < N; i++) { if (lush(i) > 0 || lush(i + 1) > 0) for (let j = 0; j < 6; j++) keep.push(idx.getX(i * 6 + j)); }
+    for (let i = 0; i < N; i++) { if (Math.max(p.getX(i), p.getX(i + 1)) > east - 6) continue; if (lush(i) > 0 || lush(i + 1) > 0) for (let j = 0; j < 6; j++) keep.push(idx.getX(i * 6 + j)); }
     // 人在圈里往外看，内侧要算正面，否则双面材质会把法线翻到朝下，林带一片漆黑
     for (let i = 0; i < keep.length; i += 3) [keep[i + 1], keep[i + 2]] = [keep[i + 2], keep[i + 1]];
     q.setIndex(keep);

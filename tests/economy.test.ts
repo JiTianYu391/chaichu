@@ -3,7 +3,8 @@ import { LEVELS } from '../src/levels';
 import { type RunResult, STEEL_PRICE, settle } from '../src/economy/settle';
 import { MAX_LEVEL, TOOLS, TOOL_IDS, nextPrice } from '../src/economy/tools';
 import { applySettlement, buyTool } from '../src/save/apply';
-import { newSave } from '../src/save/schema';
+import { endlessLevel, offers } from '../src/levels/endless';
+import { newSave, parseSave } from '../src/save/schema';
 
 const L = (id: string) => LEVELS.find((l) => l.id === id)!;
 const res = (o: Partial<RunResult> & { levelId: string }): RunResult => ({
@@ -79,6 +80,24 @@ describe('奖励发放与商店', () => {
     expect(applySettlement(JSON.parse(JSON.stringify(a)), st).money).toBe(st.net);
   });
 
+  it('附加目标分几次做到也能凑齐三星；没达标的那次不算', () => {
+    const lv = L('dome'), run = (runId: string, o: Partial<RunResult>) => settle(lv, res({ levelId: 'dome', runId, alarmTime: 60, ...o }), false, []);
+    let s = applySettlement(newSave(), run('a', { neighborDamage: 0.02, evacuated: false }));
+    expect(s.levels.dome).toMatchObject({ stars: 2, got: 1 });
+    s = applySettlement(s, run('b', { demolished: 0.1, evacuated: true }));
+    expect(s.levels.dome).toMatchObject({ stars: 2, got: 1 });
+    s = applySettlement(s, run('c', { neighborDamage: 0.07, evacuated: true }));
+    expect(s.levels.dome).toMatchObject({ stars: 3, got: 3 });
+    expect(parseSave(JSON.parse(JSON.stringify(s))).levels.dome).toMatchObject({ stars: 3, got: 3 });
+  });
+  it('没有“几乎零损坏”这种卡人的附加目标：邻楼容许的损坏不低于 3%，也比合同要求严', () => {
+    const all = [...LEVELS, ...[2, 9, 20].flatMap((k) => offers(k, k * 17)).map((id) => endlessLevel(id)!)];
+    for (const l of all) for (const g of l.extras) if (g.type === 'neighbor') {
+      expect(g.max, l.id).toBeGreaterThanOrEqual(0.03);
+      const m = l.goals.find((x) => x.type === 'neighbor');
+      if (m?.type === 'neighbor') expect(g.max, l.id).toBeLessThan(m.max);
+    }
+  });
   it('亏损不会让余额变负', () => {
     const st = settle(L('office'), res({ levelId: 'office', demolished: 0.1, neighborDamage: 1, consumables: 3000 }), false, []);
     expect(st.net).toBeLessThan(0);

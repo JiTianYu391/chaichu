@@ -155,6 +155,7 @@ export function reactor(): Built {
   bp.connect(plate, el, v3(ox - 3.6, 13.2, oz), v3(0, 1, 0), 2.4, 5, { cls: 'core:lid' });
   const wedge = bp.box('wall', 'concrete', ox + 3.6, 13.85, oz, 1.2, 1.5, 4, { tint: 0x8f8b80 }); bp.connect(plate, wedge, v3(ox + 3.6, 13.1, oz), v3(0, 1, 0), 1.2, 4, { t1: v3(1, 0, 0), cls: 'core:lid' }); bp.connect(wedge, el, v3(ox + 3.6, 14.5, oz), v3(0, 1, 0), 1.2, 3.6, { cls: 'core:lid' });
   for (let i = 0; i < 40; i++) { const a = r.range(0, TAU), q = 4.3 * Math.sqrt(r.next()), x = Math.cos(a) * q, l = r.range(1.2, 3.4); bp.decor.push({ kind: 'flange', member: el, x: ox + 0.4 + x, y: lift + x * Math.sin(tilt) + 0.6 + l / 2, z: oz + Math.sin(a) * q, rx: r.range(-0.25, 0.25), rz: tilt + r.range(-0.25, 0.25), sx: 0.13, sy: l * 8.3, sz: 0.13, tint: 0x5b4f45 }); }
+  for (const m of bp.members) if (m.group === 'core') m.hard = 1.8;
   bp.group = g;
   return {
     bp, key, minor: sheets.slice(3, 5), wear,

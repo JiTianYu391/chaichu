@@ -21,6 +21,10 @@ const SET: Record<Theme, SiteKind[]> = {
 };
 const PAINT = [0x2f6d9c, 0xa3472c, 0x4c7a56, 0xb98a35, 0x7d8388];
 
+/** 海：岸壁位置 x，水面低于码头 1.7 米，海床在 8 米深 */
+export const SEA_LEVEL = -1.7, SEA_BED = -8;
+export const quayOf = (level: Pick<LevelDef, 'water'>): number | null => (level.water?.sea ? level.water.cx - level.water.hx : null);
+
 /** 场地尺寸：R 建筑空场半径，HX 围挡半宽，back 后围挡 z，road 门前道路中线 z */
 export interface Layout { R: number; HX: number; back: number; road: number }
 export function layoutOf(level: Pick<LevelDef, 'radius'>): Layout {

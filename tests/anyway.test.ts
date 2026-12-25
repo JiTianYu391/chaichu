@@ -85,3 +85,25 @@ describe('粮仓：随手打法也能达标', () => {
     expect(ok(b)).toBe(true);
   });
 });
+
+/** 核电站：低等级装备分几轮乱炸也过得了关，安全壳经得起砸 */
+describe('核电站：随手打法也能达标', () => {
+  const run = (lv: number, order: (b: Bot, l: Member[]) => Member[]): Bot => {
+    const b = new Bot('reactor', tools({ hammer: lv, breaker: lv, blast: lv })), st = b.s.blast;
+    for (let w = 0; w < 7 && b.s.sim.metrics.demolished < 0.62; w++) {
+      for (const m of order(b, [...b.base('column'), ...b.base('wall')].filter((m) => m.def.group === 'main')).slice(0, st.slots)) b.charge(m, st.maxPower, 0, 1.5);
+      b.s.detonate(); b.settle(25);
+    }
+    return b;
+  };
+  const near = (_: Bot, l: Member[]): Member[] => l.sort((p, q) => Math.hypot(p.def.pos.x - 8, p.def.pos.z - 46) - Math.hypot(q.def.pos.x - 8, q.def.pos.z - 46));
+  for (const lv of [2, 4]) it(`${lv} 级装备，从停车的地方由近到远一轮轮炸`, () => {
+    const b = run(lv, near), st = settle(b.s.level, b.s.finish(), false, []);
+    expect(b.s.sim.metrics.neighborDamage).toBeLessThan(0.15);
+    expect(st.success).toBe(true);
+  });
+  it('3 级装备，位置随机', () => {
+    const r = new Rng(4242), b = run(3, (_, l) => l.map((m) => ({ m, k: r.next() })).sort((p, q) => p.k - q.k).map((x) => x.m));
+    expect(settle(b.s.level, b.s.finish(), false, []).success).toBe(true);
+  });
+});

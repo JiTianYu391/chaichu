@@ -28,6 +28,8 @@ export interface LevelRecord {
   bestPercent: number;
   /** 最短警报用时（秒），0 = 无 */
   bestTime: number;
+  /** 做到过的附加目标（按位），分几次完成也算数 */
+  got?: number;
 }
 
 /** 战役之后的随机合同 */
@@ -141,7 +143,7 @@ export function parseSave(raw: unknown): SaveData {
   for (const [k, v] of Object.entries(o.levels)) {
     if (!LEVELS.some((l) => l.id === k)) continue;
     if (!isObj(v) || !isNum(v.plays) || !isNum(v.stars) || v.stars < 0 || v.stars > 3) return bad(`关卡 ${k}`);
-    levels[k] = { plays: v.plays, stars: v.stars, bestNet: isNum(v.bestNet) ? v.bestNet : 0, bestPercent: isNum(v.bestPercent) ? v.bestPercent : 0, bestTime: isNum(v.bestTime) ? v.bestTime : 0 };
+    levels[k] = { plays: v.plays, stars: v.stars, bestNet: isNum(v.bestNet) ? v.bestNet : 0, bestPercent: isNum(v.bestPercent) ? v.bestPercent : 0, bestTime: isNum(v.bestTime) ? v.bestTime : 0, got: isNum(v.got) ? v.got & 3 : v.stars === 3 ? 3 : 0 };
   }
   const e = isObj(o.endless) ? o.endless : bad('随机合同');
   const count = (x: unknown): number => (isNum(x) && x >= 0 && Number.isInteger(x) ? Math.min(x, 9000) : bad('随机合同'));

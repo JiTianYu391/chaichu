@@ -123,6 +123,8 @@ kbd { font: 600 11px/1 ui-monospace, Menlo, Consolas, monospace; padding: 3px 5p
 .req li { display: flex; align-items: center; gap: 9px; }
 .req .ic { color: var(--mute); }
 .req .ex .ic { color: #c8970c; }
+.req .had { color: var(--mute); }
+.req .had .ic { color: var(--green); }
 .req em { font-style: normal; font-weight: 700; color: var(--green); }
 .best { margin-top: 14px; color: var(--mute); font-size: 14px; }
 .cta { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; }

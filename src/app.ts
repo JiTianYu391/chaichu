@@ -195,8 +195,8 @@ export class App implements UiHost {
       const before = this.save();
       const st = settle(L, r, isEndless(L.id) ? before.endless.last.includes(L.id) : (before.levels[L.id]?.stars ?? 0) > 0, before.found);
       void this.store.update((s) => applySettlement(s, st, r.alarmTime));
-      show = () => this.screen(settlementScreen(L, st, this.save().money, { replay, again: () => this.play(L.id, false), home: () => this.terminal(unreadCount(this.save()) ? 'mail' : 'jobs'), news: unreadCount(this.save()), rank: isEndless(L.id) && this.save().endless.rank > before.endless.rank ? this.save().endless.rank : 0 }));
-      for (let i = 0; i < st.stars; i++) setTimeout(() => this.snd.ui('star', i), 350 + i * 380);
+      show = () => this.screen(settlementScreen(L, st, this.save().money, { stars: isEndless(L.id) ? undefined : this.save().levels[L.id]?.stars, got: this.save().levels[L.id]?.got, replay, again: () => this.play(L.id, false), home: () => this.terminal(unreadCount(this.save()) ? 'mail' : 'jobs'), news: unreadCount(this.save()), rank: isEndless(L.id) && this.save().endless.rank > before.endless.rank ? this.save().endless.rank : 0 }));
+      for (let i = 0; i < Math.max(st.stars, st.success && !isEndless(L.id) ? this.save().levels[L.id]?.stars ?? 0 : 0); i++) setTimeout(() => this.snd.ui('star', i), 350 + i * 380);
       setTimeout(() => this.snd.ui(st.net > 0 ? 'cash' : 'error'), 200);
     }
     show();

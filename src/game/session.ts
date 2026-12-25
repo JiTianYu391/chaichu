@@ -1,5 +1,5 @@
 import type { DecorDef } from '../sim/blueprint';
-import { type SiteProp, siteProps } from '../levels/site';
+import { type SiteProp, SEA_BED, SEA_LEVEL, quayOf, siteProps } from '../levels/site';
 /**
  * 一次作业。集中处理规则：玩家移动、工具射程与耗材、警报、物品、收工判定。
  * 不依赖 DOM / Three.js，浏览器与自动测试共用同一套规则。
@@ -37,6 +37,8 @@ export class Player {
   private col: RAPIER_NS.Collider;
   private ctl: RAPIER_NS.KinematicCharacterController;
   stuck = 0;
+  /** 码头边缘，人走到这儿为止 */
+  maxX = 60;
 
   constructor(private R: typeof RAPIER_NS, private world: RAPIER_NS.World, spawn: V3, yaw: number) {
     this.pos = { ...spawn };
@@ -88,7 +90,7 @@ export class Player {
     this.grounded = this.ctl.computedGrounded();
     if (this.grounded && this.vy < 0) this.vy = -0.5;
     if (m.y < 0.0005 && this.vy > 0.5) this.vy = 0;
-    this.pos = v3(clamp(this.pos.x + m.x, -60, 60), Math.max(0, this.pos.y + m.y), clamp(this.pos.z + m.z, -60, 60));
+    this.pos = v3(clamp(this.pos.x + m.x, -60, this.maxX), Math.max(0, this.pos.y + m.y), clamp(this.pos.z + m.z, -60, 60));
     const want = Math.hypot(mx, mz) * DT;
     this.stuck = want > 0.01 && Math.hypot(m.x, m.z) < want * 0.05 ? this.stuck + 1 : 0;
     this.body.setNextKinematicTranslation({ x: this.pos.x, y: this.pos.y + 0.86, z: this.pos.z });
@@ -150,13 +152,15 @@ export class Session {
     this.sandbox = !!o.sandbox;
     this.decor = built.bp.decor;
     this.solids = siteProps(level).filter((o) => o.hx > 0);
-    this.sim = new Simulation(R, built.bp, { targets: built.targets, fixed: built.fixed, wear: built.wear, maxAwake: o.maxAwake, solids: level.mounds?.map(moundHull), tough: level.tough });
+    const quay = quayOf(level);
+    this.sim = new Simulation(R, built.bp, { targets: built.targets, fixed: built.fixed, wear: built.wear, maxAwake: o.maxAwake, solids: level.mounds?.map(moundHull), tough: level.tough, sea: quay === null ? undefined : { quay, level: SEA_LEVEL, bed: SEA_BED } });
     for (const def of level.items) {
       if (this.sandbox || (o.found?.includes(def.id) && !def.clue)) continue;
       if (o.found?.includes(def.id)) continue;
       this.items.push({ def, body: this.sim.addItem(def.id, def.pos), taken: false });
     }
     this.player = new Player(R, this.sim.world, level.spawn.pos, level.spawn.yaw);
+    if (quay !== null) this.player.maxX = quay - 0.55;
     this.sim.world.step();
   }
 
@@ -180,6 +184,12 @@ export class Session {
     }
     if (this.breaking) this.runBreaker();
     this.sim.step();
+    if (this.vehicle && this.vehicle.body.p.y < -0.9) { // 开进海里了
+      if (this.driving) this.toTruck();
+      this.sim.removeVehicle(this.vehicle.body); this.vehicle = null;
+      this.callVehicle();
+      this.say('推土机掉进海里了，调度又开来一台', 'warn');
+    }
     for (const e of this.sim.fx) {
       this.fx.push(e);
       if (e.t === 'explosion') this.raiseAlarm('爆破声惊动了巡查队！');

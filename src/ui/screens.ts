@@ -139,7 +139,8 @@ function jobs(u: UiHost, el: HTMLElement, pick?: string): void {
       h('div', null, h('dt', null, '限时'), h('dd', null, cur.alarm ? `警报后 ${cur.alarm} 秒` : '不限时')),
       h('div', null, h('dt', null, '邻楼'), h('dd', null, cur.neighborCost ? `损坏按比例赔，最高 ${money(cur.neighborCost)}` : '周围没有要保护的楼'))),
     h('h3', null, '目标'),
-    h('ul', { class: 'req' }, cur.goals.map((g) => h('li', null, h('i', { class: 'sq' }), g.text)), cur.extras.map((g) => h('li', { class: 'ex' }, icon('star'), g.text, h('em', null, `+${money(g.reward ?? 0)}`)))),
+    h('ul', { class: 'req' }, cur.goals.map((g) => h('li', null, h('i', { class: 'sq' }), g.text)), cur.extras.map((g, i) => { const had = !rand && !!((rec?.got ?? 0) & (1 << i)); return h('li', { class: had ? 'ex had' : 'ex' }, icon(had ? 'check' : 'star'), g.text, h('em', null, had ? '已达成' : `+${money(g.reward ?? 0)}`)); })),
+    rand ? null : h('p', { class: 'best' }, '附加目标可以分几次做，做到过的一直算数，凑齐就是三星。'),
     rec ? h('p', { class: 'best' }, `做过 ${rec.plays} 次 · 最多赚 ${money(rec.bestNet)} · 最高拆除 ${Math.floor(rec.bestPercent * 100)}%${rec.bestTime ? ` · 最快 ${Math.round(rec.bestTime)} 秒离场` : ''}`) : null,
     h('div', { class: 'cta' }, button('合同列表', () => el.closest('.terminal')?.classList.remove('detail'), { cls: 'ghost onlyphone', icon: 'back' }), button(open ? '出发' : short ? '保证金不够' : '还没开放', () => u.play(cur.id, false), { cls: 'primary big', icon: open ? 'truck' : 'lock', disabled: !open, id: 'go' })));
   el.append(list, detail);
@@ -188,10 +189,12 @@ export function bill(st: Settlement): HTMLElement {
     h('tfoot', null, h('tr', { class: st.net < 0 ? 'neg' : '' }, h('td', null, '本单净收入'), h('td', { id: 'net' }, money(st.net)))));
 }
 
-export function settlementScreen(L: LevelDef, st: Settlement, balance: number, o: { replay: (() => void) | null; again: () => void; home: () => void; news: number; rank?: number }): HTMLElement {
+export function settlementScreen(L: LevelDef, st: Settlement, balance: number, o: { replay: (() => void) | null; again: () => void; home: () => void; news: number; rank?: number; /** 累计星数与做到过的附加目标 */ stars?: number; got?: number }): HTMLElement {
+  const n = Math.max(st.stars, st.success ? o.stars ?? 0 : 0), main = st.goals.filter((g) => g.main).length, had = (g: Settlement['goals'][number], i: number): boolean => st.success && !g.main && !g.ok && !!((o.got ?? 0) & (1 << (i - main)));
   return h('main', { class: 'screen settle' }, h('article', { class: 'sheet' },
-    h('header', null, h('div', null, h('p', { class: 'from' }, L.name), h('h2', { id: 'verdict' }, st.success ? '合同完成' : '合同未达标')), h('div', { class: 'bigstars', id: 'stars', 'data-n': String(st.stars) }, [0, 1, 2].map((i) => icon('star', i < st.stars ? `on d${i}` : 'off')))),
-    h('ul', { class: 'req' }, st.goals.map((g) => h('li', { class: `${g.ok ? 'ok' : 'miss'} ${g.main ? '' : 'ex'}` }, icon(g.ok ? 'check' : 'close'), g.text, h('b', null, g.value)))),
+    h('header', null, h('div', null, h('p', { class: 'from' }, L.name), h('h2', { id: 'verdict' }, st.success ? '合同完成' : '合同未达标')), h('div', { class: 'bigstars', id: 'stars', 'data-n': String(n) }, [0, 1, 2].map((i) => icon('star', i < n ? `on d${i}` : 'off')))),
+    h('ul', { class: 'req' }, st.goals.map((g, i) => { const was = had(g, i); return h('li', { class: `${g.ok || was ? 'ok' : 'miss'} ${g.main ? '' : 'ex'}` }, icon(g.ok || was ? 'check' : 'close'), g.text, h('b', null, was ? '之前已达成' : g.value)); })),
+    st.success && n < 3 && o.stars !== undefined ? h('p', { class: 'from' }, '差的附加目标下次单独做到就行，不用一把全中。') : null,
     bill(st),
     o.rank ? h('p', { class: 'tipbox' }, h('b', null, `资质升到 ${o.rank} · ${rankTitle(o.rank)}`), '合同板换了一批新活。') : null,
     h('p', { class: 'from' }, st.net < 0 && balance === 0 ? '账上见底了，但大锤永远免费，重做小合同就能翻身。' : `公司余额 ${money(balance)}`),

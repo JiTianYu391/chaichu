@@ -68,6 +68,7 @@ export interface LevelDef {
   /** 主楼住过人：窗外有防盗窗、晾衣架 */
   homes?: boolean;
   /** 场边的水面：sea = 开阔海面，否则是边缘不规则的水洼 */
+  /** sea：码头外的海，西边是岸壁，水面低于码头，东西掉下去会沉；其余是浅水塘、河沟，只画在地上 */
   water?: { cx: number; cz: number; hx: number; hz: number; sea?: boolean };
   /** 场地里的土坡（坝肩、桥头路堤、瓦砾堆）：人走不进去，碎块会被挡住 */
   mounds?: Mound[];
@@ -93,7 +94,7 @@ const TAKEOVER: LevelDef[] = [
     goals: [{ type: 'demolish', min: 0.7, text: '拆除至少 70%' }],
     extras: [
       { type: 'clue', item: 'house-box', text: '找到林奶奶的铁盒', reward: 200 },
-      { type: 'demolish', min: 0.92, text: '拆除至少 92%', reward: 200 },
+      { type: 'demolish', min: 0.85, text: '拆除至少 85%', reward: 200 },
     ],
     items: [
       { id: 'house-box', name: '生锈的铁盒', value: 120, pos: v3(-2.4, 0.25, -1.4), clue: true, hint: '里屋西北角' },
@@ -123,14 +124,14 @@ const TAKEOVER: LevelDef[] = [
     id: 'office', name: '满仓置业旧办公楼', tag: '办公楼', client: '钱满仓', theme: 'city', time: 'dusk', radius: 21,
     brief: '周一之前要一块平地，价钱好说。隔壁小楼还有人上班，碰坏了你赔。动静大了巡查队会来，自己掂量。',
     tip: '规划阶段不限时：可以先悄悄削弱柱子、布好点位。有东西塌下来或爆破一响，倒计时才开始。',
-    build: office, fee: 5200, alarm: 120, lateFee: 25, neighborCost: 6000,
+    build: office, fee: 5200, alarm: 160, lateFee: 25, neighborCost: 6000,
     goals: [
       { type: 'demolish', min: 0.8, text: '拆除至少 80%' },
       { type: 'neighbor', max: 0.1, text: '东侧邻楼损坏不超过 10%' },
     ],
     extras: [
-      { type: 'time', text: '警报后 120 秒内收工', reward: 800 },
-      { type: 'neighbor', max: 0.01, text: '邻楼几乎无损（≤1%）', reward: 800 },
+      { type: 'time', text: '警报后 160 秒内收工', reward: 800 },
+      { type: 'neighbor', max: 0.05, text: '邻楼损坏不超过 5%', reward: 800 },
     ],
     items: [
       { id: 'office-ledger', name: '撕掉一半的账本', value: 300, pos: v3(-9.4, 3.5, -3.7), clue: true, hint: '二层西北角办公室，北墙有梯子，砸开玻璃进去' },
@@ -144,7 +145,7 @@ const TAKEOVER: LevelDef[] = [
     id: 'watertower', name: '东厂水塔', tag: '水塔', client: '苏见山', theme: 'works', time: 'overcast', radius: 21,
     brief: '水样有问题，塔必须拆，但塔底管网要留着取证。西边是泵房，南边是温室，只有东边是空地：让它往东倒。',
     tip: '东侧有三条钢腿。三条都断了，塔就绕着西边的柱脚朝东躺下；只断靠边的一两条，它会歪向南边或北边。',
-    build: waterTower, fee: 7200, alarm: 100, lateFee: 30, neighborCost: 5000,
+    build: waterTower, fee: 7200, alarm: 130, lateFee: 30, neighborCost: 5000,
     zone: { cx: 16, cz: 0, hx: 16, hz: 12 },
     goals: [
       { type: 'demolish', min: 0.85, text: '拆除至少 85%' },
@@ -152,7 +153,7 @@ const TAKEOVER: LevelDef[] = [
       { type: 'neighbor', max: 0.1, text: '泵房与温室损坏不超过 10%' },
     ],
     extras: [
-      { type: 'zone', min: 0.85, text: '八成半以上落在划线区', reward: 1000 },
+      { type: 'zone', min: 0.75, text: '七成半以上落在划线区', reward: 1000 },
       { type: 'clue', item: 'tower-sample', text: '取回塔下的水样箱', reward: 900 },
     ],
     items: [
@@ -165,16 +166,16 @@ const TAKEOVER: LevelDef[] = [
     id: 'chimney', name: '化工厂老烟囱', tag: '烟囱', client: '钱满仓', theme: 'works', time: 'dusk', radius: 23,
     brief: '检查组下周到，烟囱得先没。它自己已经往东歪了，三面又都是房子，东边那条空道是唯一的出路。别问为什么这么急。',
     tip: '在东侧底部开一个缺口，留住西侧的砖当“铰链”，烟囱会朝缺口方向躺下去。凿完还站着，就接着往上凿东边第二圈。',
-    build: () => chimney(), fee: 10500, alarm: 100, lateFee: 40, neighborCost: 9000,
+    build: () => chimney(), fee: 10500, alarm: 130, lateFee: 40, neighborCost: 9000,
     zone: { cx: 27, cz: 0, hx: 27, hz: 12.5 },
     goals: [
       { type: 'demolish', min: 0.85, text: '拆除至少 85%' },
       { type: 'zone', min: 0.6, text: '六成以上废墟落在东侧通道' },
-      { type: 'neighbor', max: 0.06, text: '三面邻楼损坏不超过 6%' },
+      { type: 'neighbor', max: 0.08, text: '三面邻楼损坏不超过 8%' },
     ],
     extras: [
-      { type: 'neighbor', max: 0.005, text: '邻楼毫发无伤', reward: 1500 },
-      { type: 'evac', text: '警报后 100 秒内回到皮卡', reward: 1500 },
+      { type: 'neighbor', max: 0.04, text: '邻楼损坏不超过 4%', reward: 1500 },
+      { type: 'evac', text: '警报后 130 秒内回到皮卡', reward: 1500 },
     ],
     items: [
       { id: 'chimney-probe', name: '排放监测探头', value: 500, pos: v3(0, 0.25, 0), clue: true, hint: '烟囱底部内膛，得先凿开' },
@@ -186,15 +187,15 @@ const TAKEOVER: LevelDef[] = [
     id: 'highrise', name: '满仓大厦', tag: '高层楼', client: '临汐市法院', theme: 'city', time: 'morning', radius: 27,
     brief: '判决生效：违建的满仓大厦依法拆除。十三层楼，左右都是居民楼，经费只有这么多。让它原地坐下去。',
     tip: '首层柱子加两道核心墙扛着整栋楼。中间先断、两边后断，楼会往里收。',
-    build: tower, fee: 26000, alarm: 150, lateFee: 80, neighborCost: 20000,
+    build: tower, fee: 26000, alarm: 200, lateFee: 80, neighborCost: 20000,
     goals: [
       { type: 'demolish', min: 0.85, text: '拆除至少 85%' },
       { type: 'neighbor', max: 0.12, text: '两侧居民楼损坏不超过 12%' },
       { type: 'budget', max: 4500, text: '耗材预算 ¥4500 以内' },
     ],
     extras: [
-      { type: 'neighbor', max: 0.03, text: '居民楼损坏不超过 3%', reward: 4000 },
-      { type: 'evac', text: '警报后 150 秒内回到皮卡', reward: 3000 },
+      { type: 'neighbor', max: 0.06, text: '居民楼损坏不超过 6%', reward: 4000 },
+      { type: 'evac', text: '警报后 200 秒内回到皮卡', reward: 3000 },
     ],
     items: [
       { id: 'highrise-safe', name: '董事长保险箱', value: 2000, pos: v3(0, 0.25, -2.9), clue: true, hint: '一层核心筒两道墙之间' },

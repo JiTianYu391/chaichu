@@ -182,22 +182,23 @@ function generate(id: string, rank: number, grade: number, seed: number): LevelD
   const spawn = zone ? { pos: v3(round(R * 0.6, 0.5), 0, R - 3), yaw: 0.6 } : { pos: v3(4, 0, R - 2), yaw: 0.1 };
   const truck = zone ? { pos: v3(round(R * 0.95, 0.5), 0, R - 1), yaw: 0.8 } : { pos: v3(-round(R * 0.45, 0.5), 0, R + 0.5), yaw: -0.4 };
 
-  const alarm = round((85 + H * 0.45 + R) * (1.15 - hard * 0.3) * (has('rush') ? 0.62 : 1), 5);
+  const alarm = round((85 + H * 0.45 + R) * (1.45 - hard * 0.35) * (has('rush') ? 0.62 : 1), 5);
   const pay = (26000 + main * 52 + H * 260) * (1 + rank * 0.045) * [0.82, 1, 1.45][grade] * twists.reduce((a, w) => a * w.pay, 1), fee = round(pay, 500);
-  const cap = round(12 - hard * 7 + (grade === 0 ? 2 : 0), 1) / 100;
+  const cap = round(13 - hard * 6 + (grade === 0 ? 2 : 0), 1) / 100;
   const min = round(clamp(M.min + (grade - 1) * 0.02, 0.7, 0.88), 0.01), goals: Goal[] = [{ type: 'demolish', min, text: `拆除至少 ${Math.round(min * 100)}%` }];
   if (zone) goals.push({ type: 'zone', min: grade === 2 ? 0.6 : 0.5, text: `${grade === 2 ? '六成' : '一半'}以上废墟落在东侧划线区` });
   goals.push({ type: 'neighbor', max: cap, text: `邻楼损坏不超过 ${Math.round(cap * 100)}%` });
   const budget = round(Math.max(400, M.cost * (1.75 - hard * 0.35)), 100);
   if (!has('noblast') && grade > 0 && r.next() < 0.45) goals.push({ type: 'budget', max: budget, text: `耗材预算 ${yuan(budget)} 以内` });
   const tight = round(Math.max(300, M.cost * (goals.some((g) => g.type === 'budget') ? 0.95 : 1.2)), 100), bonus = (k: number): number => round(fee * k, 100);
+  const snug = Math.max(0.03, Math.ceil(cap * 50) / 100);
   const extraPool: Goal[] = [
-    { type: 'neighbor', max: 0.01, text: '邻楼几乎无损（≤1%）', reward: bonus(0.12) },
+    { type: 'neighbor', max: snug, text: `邻楼损坏不超过 ${Math.round(snug * 100)}%`, reward: bonus(0.12) },
     { type: 'evac', text: `警报后 ${alarm} 秒内回到皮卡`, reward: bonus(0.09) },
-    { type: 'demolish', min: 0.95, text: '拆除至少 95%', reward: bonus(0.1) },
+    { type: 'demolish', min: 0.92, text: '拆除至少 92%', reward: bonus(0.1) },
     { type: 'budget', max: tight, text: `耗材不超过 ${yuan(tight)}`, reward: bonus(0.09) },
   ];
-  if (zone) extraPool.push({ type: 'zone', min: 0.85, text: '八成半以上落在划线区', reward: bonus(0.12) });
+  if (zone) extraPool.push({ type: 'zone', min: 0.75, text: '七成半以上落在划线区', reward: bonus(0.12) });
   const extras: Goal[] = [];
   while (extras.length < 2) extras.push(extraPool.splice(Math.floor(r.next() * extraPool.length), 1)[0]);
 

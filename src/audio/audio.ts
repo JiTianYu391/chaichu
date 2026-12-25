@@ -160,6 +160,14 @@ export class Sound {
       this.tone(o, 'sine', 110 - 45 * k, 30, 0.22 + 0.4 * k, 0.9);
       this.burst(o, 'lowpass', 500 + 500 * k, 80, 0.25 + 0.5 * k, 0.75);
       if (e.mat === 'steel') this.tone(o, 'sine', 420, 415, 0.5, 0.12);
+    } else if (e.t === 'splash') {
+      const k = clamp((Math.log10(Math.max(10, e.mass * e.v)) - 2.2) / 3, 0, 1);
+      if (k < 0.05 || this.limited('sp', 0.07)) return;
+      const s = this.space(e.pos, 34), o = this.out(s.g * (0.25 + 0.8 * k), s.pan, 2.4);
+      if (!o) return;
+      this.burst(o, 'lowpass', 900 + 700 * k, 120, 0.3 + 0.5 * k, 0.8);
+      this.burst(o, 'highpass', 1500, 3200, 0.8 + 1.1 * k, 0.32, 0.6, 0.06);
+      this.tone(o, 'sine', 80, 38, 0.35, 0.5 * k);
     } else if (e.t === 'explosion') {
       const s = this.space(e.pos, 60), o = this.out(s.g * (0.75 + 0.15 * e.power), s.pan, 2.6);
       if (!o) return;
