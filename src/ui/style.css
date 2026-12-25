@@ -389,7 +389,7 @@ input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border-radius: 
   .t-jobs, .t-mail { grid-template-columns: 1fr; }
   .t-jobs > article, .t-mail > article { display: none; }
   .detail .t-jobs > article, .detail .t-mail > article { display: block; }
-  .detail .t-jobs > ul, .detail .t-mail > ul { display: none; }
+  .detail .t-jobs > .joblist, .detail .t-mail > ul { display: none; }
   .onlyphone { display: inline-flex; margin-right: auto; }
   .thumb { float: none; width: 100%; margin: 0 0 12px; max-height: 26vh; object-fit: cover; }
   .terms { grid-template-columns: 1fr 1fr; }

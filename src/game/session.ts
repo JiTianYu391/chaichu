@@ -172,6 +172,16 @@ export class Session {
   say(text: string, kind: Notice['kind'] = 'info'): void { this.notices.push({ text, kind }); }
   private spend(x: number): void { if (!this.sandbox) this.consumables += x; }
 
+  /** 正在往皮卡走（界面给出了路线） */
+  homing = false;
+  private trail = { x: 0, z: 0, push: 0 };
+  /** 往回走时被废墟围住：使劲走了五秒还没挪出一米半，就把人拉回车旁 */
+  private dugIn(inp: MoveInput): void {
+    const p = this.player.pos, T = this.trail;
+    if (!this.homing || this.nearTruck || Math.hypot(p.x - T.x, p.z - T.z) > 1.5) { this.trail = { x: p.x, z: p.z, push: 0 }; return; }
+    if (Math.hypot(inp.x, inp.z) > 0.2 && ++T.push > 300) { T.push = 0; this.toTruck(); this.say('被废墟围住了，工友把你拉回了皮卡旁'); }
+  }
+
   step(input: MoveInput): void {
     if (this.phase === 'done') return;
     if (this.driving && this.vehicle) this.drive(input);
@@ -180,6 +190,7 @@ export class Session {
       this.player.step(input, this.laddersUp ? this.level.ladders : undefined);
       this.bump();
       if (this.player.stuck > 150) { this.player.stuck = 0; this.toTruck(); this.say('被废墟卡住了，已回到皮卡旁'); }
+      this.dugIn(input);
       if (this.vehicle) this.idleVehicle();
     }
     if (this.breaking) this.runBreaker();

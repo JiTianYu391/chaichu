@@ -311,6 +311,7 @@ export class Play implements HudHost, InputHost {
       if (!this.guide) { this.guide = true; this.guideT = 0; }
       if (!s.goalReached) this.hud.toast('时间不多了，跟着箭头回皮卡', 'warn');
     }
+    s.homing = this.guide;
     if (!this.guide) return;
     if (--this.guideT > 0) return;
     this.guideT = 5;

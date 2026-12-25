@@ -39,6 +39,27 @@ describe('回皮卡的路线', () => {
   });
 });
 
+describe('被废墟围住', () => {
+  const L = LEVELS[0], go = (homing: boolean, dir: (t: number) => number): Session => {
+    const s = new Session(RAPIER, L, tools, 'g', { sandbox: true });
+    s.homing = homing;
+    s.player.teleport(v3(-6, 0, 9));
+    for (let t = 0; t < 420; t++) s.step({ x: dir(t), z: 0, run: false, jump: false, up: 0 } as never);
+    return s;
+  };
+  const wiggle = (t: number): number => (Math.floor(t / 15) % 2 ? 1 : -1);
+  it('往回走时左右都挪不出去，五秒后拉回车旁；平时原地走动不会被拉走', () => {
+    const a = go(true, wiggle), b = go(false, wiggle);
+    expect(a.nearTruck).toBe(true); expect(b.nearTruck).toBe(false);
+    a.dispose(); b.dispose();
+  });
+  it('走得动就不插手', () => {
+    const s = go(true, (t) => (t < 60 ? 1 : 0));
+    expect(s.notices.some((n) => n.text.includes('围住'))).toBe(false);
+    s.dispose();
+  });
+});
+
 describe('场边道具', () => {
   it('不压住建筑、皮卡、出生点和倒塌区', () => {
     for (const L of LEVELS) {

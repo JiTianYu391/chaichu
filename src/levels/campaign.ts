@@ -266,7 +266,7 @@ export const RUINS: LevelDef[] = [
     spawn: { pos: v3(3, 0, 26), yaw: 0 }, truck: { pos: v3(-16, 0, 30), yaw: -0.3 },
   },
   {
-    id: 'reactor', name: '白礁电站四号厂房', tag: '核电废墟', client: '白礁善后处', theme: 'ruin', time: 'dusk', radius: 46,
+    id: 'reactor', name: '白礁电站四号厂房', tag: '核电废墟', client: '白礁善后处', theme: 'ruin', time: 'dusk', radius: 54,
     mounds: [{ x: 9, z: -38.5, rx: 13, rz: 8, h: 3.4, rubble: true }, { x: -19, z: -35.5, rx: 9, rz: 6.5, h: 2.6, rubble: true }, { x: 20, z: -34, rx: 8, rz: 5.5, h: 2.2, rubble: true }],
     brief: '十年前的事故把反应堆厂房的北墙整面掀掉，楼板、屋架和九十多米的排气塔一直悬在内层安全壳头顶。壳是完好的，也必须完好。把外面这一整座拿掉，别砸坏坑底那座圆壳。',
     tip: '不用一口气拆完，这里没有巡查队，分几轮来。先从南边的汽机厂房和除氧间动手，再断反应堆厂房的外墙根；外墙底层断掉一多半，上面会整片塌下来。安全壳很厚，经得起砸，别直接在它身上动工具就行。',
@@ -278,6 +278,6 @@ export const RUINS: LevelDef[] = [
       { id: 'reactor-badge', name: '值班员的胸牌', value: 8000, pos: v3(12.4, 0.25, 27), hint: '汽机厂房里，两榀塌下来的屋架之间' },
       { id: 'reactor-lamp', name: '还亮着的应急灯', value: 9000, pos: v3(30, 0.25, -2.6), hint: '通风楼南墙外' },
     ],
-    spawn: { pos: v3(8, 0, 46), yaw: 0.1 }, truck: { pos: v3(-12, 0, 49), yaw: -0.3 },
+    spawn: { pos: v3(8, 0, 55), yaw: 0.1 }, truck: { pos: v3(-12, 0, 57.5), yaw: -0.3 },
   },
 ];
