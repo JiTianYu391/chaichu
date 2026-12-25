@@ -62,3 +62,26 @@ describe('拆除判定', () => {
     expect(b.s.zoneFraction()).toBeGreaterThan(0.6);
   });
 });
+
+/** 粮仓：支墩断掉半圈就该倒，不需要一次布满几十个药包，也不需要最高级的装备 */
+describe('粮仓：随手打法也能达标', () => {
+  const bot3 = (): Bot => new Bot('silo', tools({ hammer: 3, breaker: 3, blast: 3 }));
+  const piers = (b: Bot): Member[] => b.base('ring');
+  const ok = (b: Bot): boolean => settle(b.s.level, b.s.finish(), false, []).success;
+  for (const [name, pick] of [['北半圈', (m: Member) => m.def.pos.z < 0.8], ['每座仓的西半圈', (m: Member) => m.def.pos.x < (Math.round((m.def.pos.x / 1.9 + 8.1) / 5.4) * 5.4 - 8.1) * 1.9 + 0.5]] as const) it(`三级装备一次起爆：${name}`, () => {
+    const b = bot3();
+    for (const m of piers(b).filter(pick)) b.charge(m, 3, 0, 1.2);
+    b.s.detonate(); b.settle(30);
+    expect(ok(b)).toBe(true);
+  });
+  it('只用破碎锤，从西往东凿北边的墩子', () => {
+    const b = bot3();
+    for (let i = 0; i < 90 && b.s.sim.metrics.demolished < 0.8; i++) {
+      const m = piers(b).filter((m) => m.def.pos.z < 0.8).sort((p, q) => p.def.pos.x - q.def.pos.x || p.def.pos.y - q.def.pos.y)[0];
+      if (!m) break;
+      b.drill(m, m.def.pos.y); if (i % 6 === 5) b.wait(2);
+    }
+    b.settle(25);
+    expect(ok(b)).toBe(true);
+  });
+});

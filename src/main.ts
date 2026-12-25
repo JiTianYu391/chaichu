@@ -1,4 +1,5 @@
 import './ui/style.css';
+import { initKernel } from './sim/kernel';
 import { h } from './ui/dom';
 
 const ui = document.getElementById('ui')!;
@@ -23,7 +24,7 @@ async function boot(): Promise<void> {
   }
   step('正在装车：物理引擎');
   const RAPIER = (await import('@dimforge/rapier3d-compat')).default;
-  await RAPIER.init();
+  await Promise.all([RAPIER.init(), initKernel()]);
   step('正在翻账本');
   const [{ SaveStore }, { App }, { releaseDeposit }] = await Promise.all([import('./save/store'), import('./app'), import('./save/apply')]);
   const store = new SaveStore();

@@ -11,6 +11,7 @@
  *
  * 本文件不依赖渲染与物理引擎，可单独测试。
  */
+import { type KernelJob, kernelReady, kernelRun, kernelStart } from './kernel';
 import type { V3 } from '../core/math';
 
 export const G = 9.81;
@@ -76,29 +77,35 @@ function cholesky(A: Float64Array, n: number): void {
   }
 }
 
-function cholSolve(A: Float64Array, n: number, b: Float64Array, off: number, out: Float64Array, outOff: number): void {
-  for (let i = 0; i < n; i++) {
-    let s = b[off + i];
-    for (let k = 0; k < i; k++) s -= A[i * n + k] * out[outOff + k];
-    out[outOff + i] = s / A[i * n + i];
-  }
-  for (let i = n - 1; i >= 0; i--) {
-    let s = out[outOff + i];
-    for (let k = i + 1; k < n; k++) s -= A[k * n + i] * out[outOff + k];
-    out[outOff + i] = s / A[i * n + i];
+/** 由 Cholesky 因子求显式逆矩阵（对称），后续每次迭代只需一次矩阵乘。单位向量前 c 个分量的前代恒为零，直接跳过 */
+const inv = { n: 0, U: new Float64Array(0), x: new Float64Array(0) };
+function invertFromChol(L: Float64Array, n: number, out: Float64Array): void {
+  if (inv.n < n) { inv.n = n; inv.U = new Float64Array(n * n); inv.x = new Float64Array(n); }
+  const { U, x } = inv;
+  for (let i = 0; i < n; i++) for (let k = i; k < n; k++) U[i * n + k] = L[k * n + i]; // 转置一份，回代时顺着内存读
+  for (let c = 0; c < n; c++) {
+    for (let i = 0; i < c; i++) x[i] = 0;
+    for (let i = c, q = c * n; i < n; i++, q += n) {
+      let s = i === c ? 1 : 0;
+      for (let k = c; k < i; k++) s -= L[q + k] * x[k];
+      x[i] = s / L[q + i];
+    }
+    for (let i = n - 1, q = i * n; i >= 0; i--, q -= n) {
+      let s = x[i];
+      for (let k = i + 1; k < n; k++) s -= U[q + k] * x[k];
+      x[i] = s / U[q + i];
+    }
+    for (let r = 0, q = c; r < n; r++, q += n) out[q] = x[r];
   }
 }
 
-/** 由 Cholesky 因子求显式逆矩阵（对称），后续每次迭代只需一次矩阵乘 */
-function invertFromChol(L: Float64Array, n: number, out: Float64Array): void {
-  const e = new Float64Array(n);
-  const x = new Float64Array(n);
-  for (let c = 0; c < n; c++) {
-    e.fill(0);
-    e[c] = 1;
-    cholSolve(L, n, e, 0, x, 0);
-    for (let r = 0; r < n; r++) out[r * n + c] = x[r];
-  }
+/** 四路累加的点积，次序与 WASM 内核相同，两边结果才逐位一致。长度是 6 的倍数，末尾可能剩两个 */
+function dot(a: Float64Array, b: Float64Array): number {
+  const N = a.length;
+  let s0 = 0, s1 = 0, t0 = 0, t1 = 0, i = 0;
+  for (; i + 4 <= N; i += 4) { s0 += a[i] * b[i]; s1 += a[i + 1] * b[i + 1]; t0 += a[i + 2] * b[i + 2]; t1 += a[i + 3] * b[i + 3]; }
+  if (i < N) { s0 += a[i] * b[i]; s1 += a[i + 1] * b[i + 1]; }
+  return (s0 + t0) + (s1 + t1);
 }
 
 const STRIDE = 24;
@@ -269,6 +276,7 @@ export class LoadSystem {
     for (let k = 0; k < m; k++) this.Ac[k * m + k] += 1e-9 * mx + 1e-6;
     cholesky(this.Ac, m);
     invertFromChol(this.Ac, m, this.AcInv);
+    this.ver++;
     this.started = false;
     this.converged = false;
   }
@@ -423,10 +431,10 @@ export class LoadSystem {
       rc[q + 5] += r[o + 5] + lx * fy - ly * fx;
     }
     const C = this.AcInv;
-    for (let a = 0, q = 0; a < m; a++, q += m) {
-      let v = 0;
-      for (let b = 0; b < m; b++) v += C[q + b] * rc[b];
-      zc[a] = v;
+    zc.fill(0);
+    for (let b = 0, q = 0; b < m; b++, q += m) {
+      const v = rc[b];
+      for (let a = 0; a < m; a++) zc[a] += C[q + a] * v;
     }
     for (let i = 0; i < this.n; i++) {
       const g = agg[i], o = i * 6, q = g * 6;
@@ -437,6 +445,14 @@ export class LoadSystem {
       z[o + 2] += zc[q + 2] + tx * ly - ty * lx;
       z[o + 3] += tx; z[o + 4] += ty; z[o + 5] += tz;
     }
+  }
+
+  private kj: KernelJob | null = null;
+  private ver = 0;
+  private job(): KernelJob {
+    const J = (this.kj ??= { n: this.n, nj: this.nj, m: this.nAgg * 6, ver: 0, ja: this.ja, jb: this.jb, jd: this.jd, stride: STRIDE, diag: this.diag, off: this.off, agg: this.agg, inv: this.AcInv, u: this.u, r: this.r, p: this.p });
+    J.ver = this.ver;
+    return J;
   }
 
   /** 外荷载变化后调用 */
@@ -458,21 +474,20 @@ export class LoadSystem {
       fn += f[o] * f[o] + f[o + 1] * f[o + 1] + f[o + 2] * f[o + 2];
     }
     this.fnorm = Math.sqrt(fn) || 1;
-    this.matvec(u, this.Ap);
-    for (let i = 0; i < r.length; i++) r[i] = f[i] - this.Ap[i];
-    this.precond();
-    p.set(z);
-    let rz = 0;
-    for (let i = 0; i < r.length; i++) rz += r[i] * z[i];
-    this.rz = rz;
+    if (kernelReady()) { r.set(f); this.rz = kernelStart(this.job()); }
+    else {
+      this.matvec(u, this.Ap);
+      for (let i = 0; i < r.length; i++) r[i] = f[i] - this.Ap[i];
+      this.precond();
+      p.set(z);
+      this.rz = dot(r, z);
+    }
     this.iter = 0;
     this.started = true;
   }
 
   residual(): number {
-    let s = 0;
-    for (let i = 0; i < this.r.length; i++) s += this.r[i] * this.r[i];
-    return Math.sqrt(s) / this.fnorm;
+    return Math.sqrt(dot(this.r, this.r)) / this.fnorm;
   }
 
   /** 最多迭代 k 次；收敛返回 true。迭代次数固定（与机器快慢无关），因此结果可复现 */
@@ -483,23 +498,25 @@ export class LoadSystem {
     const { r, z, p, Ap, u } = this;
     const N = r.length;
     if (this.residual() < tol) { this.lastIterations = this.iter; return (this.converged = true); }
+    const stop = (tol * this.fnorm) ** 2;
+    if (kernelReady()) {
+      const o = kernelRun(this.job(), k, this.rz, this.iter, 3000, stop);
+      this.rz = o.rz; this.iter = this.lastIterations = o.iter;
+      return (this.converged = o.done);
+    }
     for (let it = 0; it < k; it++) {
       this.matvec(p, Ap);
-      let pAp = 0;
-      for (let i = 0; i < N; i++) pAp += p[i] * Ap[i];
+      const pAp = dot(p, Ap);
       if (!(pAp > 1e-30)) { this.converged = true; break; }
       const alpha = this.rz / pAp;
-      let rr = 0;
       for (let i = 0; i < N; i++) {
         u[i] += alpha * p[i];
         r[i] -= alpha * Ap[i];
-        rr += r[i] * r[i];
       }
       this.iter++;
-      if (Math.sqrt(rr) / this.fnorm < tol || this.iter > 3000) { this.converged = true; break; }
+      if (dot(r, r) < stop || this.iter > 3000) { this.converged = true; break; }
       this.precond();
-      let rz = 0;
-      for (let i = 0; i < N; i++) rz += r[i] * z[i];
+      const rz = dot(r, z);
       const beta = rz / this.rz;
       this.rz = rz;
       for (let i = 0; i < N; i++) p[i] = z[i] + beta * p[i];

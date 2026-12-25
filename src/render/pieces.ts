@@ -8,11 +8,16 @@ import { TRUSS_SKINS } from '../sim/blueprint';
 import type { Piece } from '../sim/simulation';
 import { TEX, TEX_GLSL } from './assets';
 import type { DecorRenderer } from './decor';
+import { raggedPanel } from './ragged';
 import { isShaped, shapedGeometry, unitTruss } from './truss';
 
 const MAT_INDEX: Record<MatId, number> = { brick: 0, concrete: 1, steel: 2, wood: 3, glass: 4, tile: 5, panel: 6 };
-/** 贴图之外的表面样式；9 = 断口 */
-const SKIN_INDEX: Record<string, number> = { window: 1, curtain: 2, sheet: 4, burnt: 5, net: 6, plate: 7, blade: 8, paint: 10 };
+/**
+ * 贴图之外的表面样式；9 = 断口。
+ * burnt 是烧过的厂房外墙，带钢窗洞；没有窗的墙、屋面、筒壁过火用 char。
+ * slip 滑模筒壁，form 大模板厚墙，sash 工业钢窗，strip 大板加带形窗。
+ */
+const SKIN_INDEX: Record<string, number> = { window: 1, curtain: 2, sheet: 4, burnt: 5, net: 6, plate: 7, blade: 8, paint: 10, char: 11, sash: 12, slip: 13, strip: 14, form: 15, slipchar: 16, formchar: 17 };
 
 /**
  * 所有构件与碎块共用一套材质：几次绘制画完整栋楼。
@@ -25,7 +30,7 @@ attribute vec4 iData; attribute vec4 iRest;
 attribute vec2 iArc;
 #endif
 varying vec3 vL; varying vec3 vNo; varying vec4 vData; varying vec2 vUvL; varying vec2 vEx; varying vec2 vTx;
-varying vec3 vT; varying vec3 vB; varying vec3 vVt; varying vec2 vWy;
+varying vec3 vT; varying vec3 vB; varying vec3 vVt; varying vec2 vWy; varying float vRag;
 `;
 const VERT_BODY = /* glsl */ `
 #include <begin_vertex>
@@ -44,7 +49,7 @@ const VERT_BODY = /* glsl */ `
   vec3 vd = wp - cameraPosition;
   vVt = vec3(dot(vd, Tw), dot(vd, Bw), dot(vd, Nw));
   vT = normalize((viewMatrix * vec4(Tw, 0.0)).xyz); vB = normalize((viewMatrix * vec4(Bw, 0.0)).xyz);
-  vWy = vec2(wp.y, Nw.y);
+  vWy = vec2(wp.y, Nw.y); vRag = iRest.w > 3.5 ? 1.0 - an.x : iRest.w > 2.5 ? 1.0 - an.z : 0.0; // 断面几何：不朝厚度方向的面都是断口
 }
 `;
 /** 圆锥筒段：先转到水平半径方向，绕中轴弯成真正的圆，再转回构件坐标。iArc = (中径, 母线斜率)；全程只用归一化，不用反三角函数 */
@@ -61,7 +66,7 @@ vec3 arcBend(vec3 p){
 }`;
 const FRAG_HEAD = /* glsl */ `
 varying vec3 vL; varying vec3 vNo; varying vec4 vData; varying vec2 vUvL; varying vec2 vEx; varying vec2 vTx;
-varying vec3 vT; varying vec3 vB; varying vec3 vVt; varying vec2 vWy;
+varying vec3 vT; varying vec3 vB; varying vec3 vVt; varying vec2 vWy; varying float vRag;
 uniform float uStress; uniform float uNight;
 ${TEX_GLSL}
 float pRough = 0.9, pMetal = 0.0, pEnv = 1.0; vec3 pN = vec3(0.0, 0.0, 1.0); vec3 pEmis = vec3(0.0); vec3 gCol = vec3(0.0);
@@ -76,6 +81,8 @@ vec3 heat(float u){
   if (u < 0.85) return mix(c, d, (u - 0.55) / 0.3);
   return mix(d, e, clamp((u - 0.85) / 0.25, 0.0, 1.0));
 }
+/** 雨水顺墙往下淌的痕：按真实高度连续，不跟着板块重复 */
+float drip(vec2 t){ float a = smoothstep(0.58, 0.95, vn(vec2(t.x * 1.7, t.y * 0.05 + 4.0))), b = smoothstep(0.66, 0.95, vn(vec2(t.x * 5.9 + 9.0, t.y * 0.12))), m = smoothstep(0.35, 0.8, vn(vec2(t.x * 0.41, t.y * 0.09 + 2.0))); return a * 0.7 * (0.25 + 0.75 * m) + b * 0.5 * m; }
 void surf(int l, vec2 m, float k){ vec3 n = texN(l, m); pN = vec3(n.xy * k, 1.0); pRough = n.z; }
 /** 窗后的房间：视线打到内墙、天花、地面就取相应的颜色 */
 vec3 room(vec2 p, vec2 half_, vec3 d, float r, float lit){
@@ -123,7 +130,7 @@ const FRAG_BODY = /* glsl */ `
   float big = fbm(tx * 0.23 + seed * 0.0);
   float edge = min(ex.x - abs(uv.x), ex.y - abs(uv.y));
   vec3 col = tint;
-  bool cut = skin == 9; // 断裂露出的内部
+  bool cut = skin == 9 || vRag > 0.45; // 断裂露出的内部
   if (cut && mat != 2 && mat != 4) {
     if (mat == 0) { vec2 q = tx * 0.9; col = mix(texA(L_RUBBLE, q) * vec3(1.05, 0.85, 0.75), tint * texD(L_BRICK, q), step(0.45, vn(uv * 5.0 + seed * 9.0))); surf(L_RUBBLE, q, 1.4); }
     else if (mat == 3) { col = mix(tint, vec3(0.42, 0.26, 0.13), 0.6) * texD(L_WOOD, tx.yx); surf(L_WOOD, tx.yx, 1.0); }
@@ -137,8 +144,20 @@ const FRAG_BODY = /* glsl */ `
   } else if (mat == 1) { // 混凝土：模板纹 + 水渍
     float k = smoothstep(0.42, 0.62, fbm(tx * 0.31 + 11.0));
     col = tint * mix(texD(L_CONCRETE, tx), texD(L_STAIN, tx * 0.8), k); surf(k > 0.5 ? L_STAIN : L_CONCRETE, tx, 1.0);
-    if (side) { float s = vn(vec2(tx.x * 3.1, tx.y * 0.22 + 4.0)); col *= 1.0 - 0.38 * smoothstep(0.55, 0.9, s) * smoothstep(-ex.y, ex.y, uv.y); }
+    if (side) col *= 1.0 - 0.46 * drip(tx);
     col *= 0.80 + 0.36 * big;
+    if (side && (skin == 13 || skin == 16)) { // 滑模筒壁：每次提升留一道浅浅的横纹，深浅一带一带地变；竖缝看不见
+      float l = tx.y / 0.31, f = fract(l), ln = smoothstep(0.10, 0.0, min(f, 1.0 - f));
+      col *= (0.955 + 0.09 * h21(vec2(floor(l), 3.0))) * (1.0 - 0.10 * ln * (0.4 + 0.6 * vn(tx * vec2(0.9, 3.0)))); pN.y += ln * (f > 0.5 ? 0.22 : -0.22);
+      float pt = smoothstep(0.80, 0.84, vn(floor(tx * vec2(0.55, 0.42)) * 3.7 + 1.3)); col = mix(col, col * vec3(1.13, 1.12, 1.10), pt * 0.55); // 补过的地方
+      float wt = smoothstep(0.62, 0.80, vn(vec2(tx.x * 1.6, tx.y * 0.10 + 21.0))); col = mix(col, vec3(0.62, 0.60, 0.56), wt * 0.22); // 泛碱
+      col *= 1.0 - 0.30 * smoothstep(3.6, 0.0, tx.y + 1.6 * vn(vec2(tx.x * 0.9, 2.0)));
+    }
+    if (side && (skin == 15 || skin == 17)) { // 大模板厚墙：拼缝、对拉螺栓孔
+      vec2 q = tx / vec2(1.85, 1.30), g = (fract(q) - 0.5) * vec2(1.85, 1.30), e2 = vec2(0.925, 0.65) - abs(g); float r = h21(floor(q));
+      col *= 0.93 + 0.13 * r; float jn = smoothstep(0.022, 0.004, min(e2.x, e2.y)); col *= 1.0 - 0.22 * jn; pN.xy += vec2(e2.x < 0.022 ? sign(g.x) : 0.0, e2.y < 0.022 ? sign(g.y) : 0.0) * 0.25;
+      float ho = length(abs(g) - vec2(0.46, 0.33)); col *= 1.0 - 0.7 * smoothstep(0.034, 0.022, ho); col *= 1.0 - 0.22 * smoothstep(0.09, 0.0, abs(abs(g.x) - 0.46)) * smoothstep(0.0, 0.5, vn(vec2(floor(q.x) * 3.0, tx.y * 0.8))) * step(g.y, 0.33);
+    }
   } else if (mat == 2) { // 钢：油漆 + 锈
     // 锈从边角、焊缝和积水处起，顺着往下挂，不是一块块的斑
     float rim = smoothstep(0.10, 0.0, edge), run = vn(vec2(tx.x * 13.0, tx.y * 0.9 + 3.0));
@@ -181,18 +200,66 @@ const FRAG_BODY = /* glsl */ `
   if (skin == 8) { // 玻璃钢叶片：光滑胶衣，前缘磨损
     col = tint * (0.92 + 0.12 * big); pN = vec3(0.0, 0.0, 1.0); pRough = 0.32; pMetal = 0.0; col *= 1.0 - 0.25 * smoothstep(0.6, 0.85, vn(vec2(tx.x * 0.9, tx.y * 7.0)));
   }
-  if (skin == 5) { // 过火：熏黑
-    float k = smoothstep(0.28, 0.75, fbm(tx * 0.5 + 21.0) + 0.18 * uv.y / max(ex.y, 0.1)); col = mix(col, vec3(0.018, 0.016, 0.015), k * 0.93); pRough = mix(pRough, 0.97, k);
+  if (!cut && (skin == 11 || skin == 16 || skin == 17)) { // 过火，没有窗洞
+    if (mat == 2) { // 薄钢板烧过不是黑的：漆掉光，整片锈成橙褐，夹着灰白的氧化皮
+      vec3 rs = texA(L_RUST, tx * 0.7) * vec3(0.85, 0.80, 2.0); rs = mix(vec3(dot(rs, vec3(0.4))), rs, 0.55) * 0.72; float a = fbm(tx * vec2(0.30, 0.22) + 21.0), b = vn(tx * vec2(1.7, 0.5) + 3.0);
+      col = mix(rs * (0.75 + 0.35 * b), vec3(0.23, 0.215, 0.205), smoothstep(0.50, 0.78, a) * 0.6); col *= 0.62 + 0.5 * big; pN = vec3(texN(L_SHEET, tx).xy * 1.1, 1.0); pRough = 0.9; pMetal = 0.05;
+    } else { // 混凝土、砖：烟贴着墙往上舔，越往上越淡；烤过的边上发红发白
+      float f = fbm(vec2(tx.x * 0.42, tx.y * 0.17) + 21.0) + 0.16 * vn(vec2(tx.x * 1.9, tx.y * 0.35 + 5.0)) + 0.26 * fbm(tx * vec2(2.1, 1.1) + 3.0) - 0.20, lo = skin == 16 ? 6.0 : skin == 17 ? 17.0 : -20.0; f -= 0.34 * smoothstep(lo + 9.0, lo, tx.y); float k = smoothstep(0.40, 0.70, f), w = smoothstep(0.30, 0.42, f) * (1.0 - k);
+      col = mix(col, col * vec3(1.13, 0.99, 0.90), w * 0.8); col = mix(col, vec3(0.034, 0.031, 0.029) + 0.05 * col, k * 0.86); pRough = mix(pRough, 0.96, k);
+    }
+  }
+  if (skin == 12) { // 工业钢窗：小格玻璃，积灰、开裂，碎了不少
+    vec2 p = vec2(0.56, 0.62), q = (uv + ex) / p, id = floor(q), g = (fract(q) - 0.5) * p; float r = h21(id + floor(seed * 77.0)), r2 = h21(id * 1.7 + 5.0 + floor(seed * 31.0));
+    float my = mod(id.x, 4.0), heavy = (my < 0.5 && g.x < 0.0 || my > 2.5 && g.x > 0.0) ? 0.055 : 0.017; vec2 b = p * 0.5 - abs(g);
+    if (min(ex.x, ex.y) < 0.1 || b.x < heavy || b.y < 0.017 || edge < 0.07) { col = mix(vec3(0.095, 0.10, 0.097), texA(L_RUST, tx) * vec3(0.42, 0.42, 1.2), smoothstep(0.4, 0.7, vn(tx * 2.3))); pMetal = 0.2; pRough = 0.8; pN = vec3(b.x < heavy ? sign(g.x) * 0.5 : 0.0, b.y < 0.017 ? sign(g.y) * 0.5 : 0.0, 1.0); }
+    else {
+      float gone = step(r, 0.30 + 0.35 * vn(id * 0.23 + seed * 9.0) + dmg); float an = atan(g.y, g.x) / 6.2832 * 9.0 + 9.0, ai = floor(an), hr = 0.45 + 0.75 * mix(h21(vec2(mod(ai, 9.0), r * 91.0)), h21(vec2(mod(ai + 1.0, 9.0), r * 91.0)), fract(an)); float shard = step(hr, max(abs(g.x) / p.x, abs(g.y) / p.y) * 2.0) * step(0.62, r2); // 有些碎玻璃还嵌在框里
+      if (gone > 0.5 && shard < 0.5) { col = vec3(0.016, 0.017, 0.018); pRough = 1.0; pMetal = 0.0; pN = vec3(0.0, 0.0, 1.0); }
+      else { glass(g, vec2(1.2, 1.4), V, r, vec3(0.62, 0.70, 0.66), 0.16); float du = 0.20 + 0.45 * vn(tx * 1.1) + 0.30 * r2 + 0.2 * smoothstep(0.1, -0.4, g.y / p.y); col = mix(gCol * 0.8, vec3(0.135, 0.13, 0.112), clamp(du, 0.0, 0.88)); pMetal *= 0.5; pRough = mix(0.12, 0.8, du); }
+    }
+  }
+  if (skin == 14 && side && ex.y > 0.8) { // 大板外墙加一条带形窗
+    float H2 = ex.y * 2.0, y = uv.y + ex.y, y0 = H2 * 0.40, y1 = H2 * 0.40 + min(2.1, H2 * 0.36); float jy = min(abs(y - H2 * 0.20), min(y, H2 - y)), jx = abs(mod(uv.x + ex.x + 1.5, 3.0) - 1.5);
+    if (y > y0 && y < y1 && ex.x - abs(uv.x) > 0.16) {
+      vec2 p = vec2(0.86, y1 - y0), c = vec2((fract((uv.x + ex.x) / 0.86) - 0.5) * 0.86, y - (y0 + y1) * 0.5); float id = floor((uv.x + ex.x) / 0.86) + (c.y > p.y * 0.18 ? 40.0 : 0.0), r = h21(vec2(id, floor(seed * 99.0))), r2 = h21(vec2(id + 7.0, floor(seed * 51.0))); vec2 b = p * 0.5 - abs(c); vec2 qv = c;
+#if QUAL > 0
+      qv = c + V.xy * (0.10 / max(0.16, -V.z));
+#endif
+      if (b.y < 0.05 || b.x < 0.035 || abs(c.y - p.y * 0.18) < 0.02) { col = mix(vec3(0.36, 0.37, 0.35), texA(L_RUST, tx) * vec3(0.8, 0.75, 2.0), smoothstep(0.5, 0.75, vn(tx * 2.1 + seed * 9.0))); pRough = 0.75; pN = vec3(0.0, 0.0, 1.0); }
+      else if (r < 0.42) { col = vec3(0.02) + (qv.y > p.y * 0.5 - 0.1 ? 0.05 : 0.0); pRough = 1.0; pN = vec3(0.0, 0.0, 1.0); }
+      else { glass(c, vec2(0.75, p.y * 0.5), V, r2, vec3(0.62, 0.70, 0.66), 0.14); col = mix(gCol * 0.7, vec3(0.15, 0.148, 0.13), 0.35 + 0.45 * vn(tx * 1.3)); pMetal *= 0.5; pRough = 0.35; }
+    } else {
+      if (jy < 0.014 || jx < 0.012) { col *= 0.42; pN.xy = vec2(0.0); } else if (abs(y - y0) < 0.08 && y < y0) { col *= 1.12; pN.y += 0.4; }
+      if (y < y0) col *= 1.0 - 0.32 * smoothstep(y0 - 1.6, y0, y) * vn(vec2(tx.x * 6.0, 1.0));
+    }
   }
   if (skin == 6 && side) { // 安全网 / 脚手板
     vec2 g = abs(fract(tx * vec2(9.0, 9.0)) - 0.5); col = tint * (0.55 + 0.6 * smoothstep(0.08, 0.3, min(g.x, g.y))) * (0.8 + 0.4 * vn(tx * vec2(0.8, 0.3))); pN = vec3((vn(tx * 1.6) - 0.5) * 0.7, (vn(tx * 1.6 + 9.0) - 0.5) * 0.5, 1.0); pRough = 0.95;
   }
-  if ((skin == 1 || skin == 5) && side && ex.x > 0.9 && ex.y > 0.8) { // 开窗墙面
+  if (skin == 5 && side && ex.x > 0.9 && ex.y > 0.8) { // 烧空的厂房外墙：大钢窗只剩框，火从窗口往外舔过，上沿一片黑
+    float n = max(1.0, floor(ex.x * 2.0 / 3.3)), w = ex.x * 2.0 / n, cell = floor((uv.x + ex.x) / w), r = h21(vec2(cell, floor(seed * 99.0)));
+    vec2 hs = vec2(min(1.25, w * 0.36), min(1.15, ex.y * 0.42)), c = vec2((fract((uv.x + ex.x) / w) - 0.5) * w, uv.y - ex.y * 0.10), d = abs(c) - hs;
+    float up2 = c.y - hs.y, plume = smoothstep(2.4, 0.0, up2 + 0.9 * vn(tx * 1.3)) * step(-0.3, up2) * smoothstep(0.75, 0.0, d.x - 0.18 * up2), base2 = smoothstep(0.42, 0.72, fbm(vec2(tx.x * 0.4, tx.y * 0.15) + 21.0)) * 0.55;
+    float k = clamp(max(plume * (0.55 + 0.45 * r), base2), 0.0, 1.0); col = mix(col, vec3(0.032, 0.029, 0.027) + 0.05 * col, k * 0.9); pRough = mix(pRough, 0.96, k);
+    if (abs(c.x) < hs.x + 0.12 && c.y < -hs.y && c.y > -hs.y - 0.12) { col = vec3(0.30, 0.285, 0.26) * (0.7 + 0.5 * big); pN = vec3(0.0, c.y > -hs.y - 0.04 ? 0.7 : 0.0, 1.0); }
+    if (max(d.x, d.y) < 0.0) {
+      vec2 q = c;
+#if QUAL > 0
+      q = c + V.xy * (0.24 / max(0.16, -V.z)); // 三七墙，窗洞深
+#endif
+      vec2 e = abs(q) - hs, g = abs(fract(q / vec2(0.52, 0.46) + 0.5) - 0.5) * vec2(0.52, 0.46); float bent = h21(floor(q / vec2(0.52, 0.46) + 0.5) + cell * 3.0 + floor(seed * 40.0));
+      if (max(e.x, e.y) > 0.0) { col *= e.y > 0.0 && q.y > 0.0 ? 0.30 : e.y > 0.0 ? 0.9 : 0.55; pN = vec3(e.x > e.y ? -sign(q.x) : 0.0, e.y >= e.x ? -sign(q.y) : 0.0, 0.35); pRough = 0.95; }
+      else if (max(e.x, e.y) > -0.05 || (min(g.x, g.y) < 0.014 && bent > 0.25)) { col = vec3(0.10, 0.062, 0.042); pRough = 0.9; pMetal = 0.1; pN = vec3(0.0, 0.0, 1.0); }
+      else { col = vec3(0.011); pRough = 1.0; pN = vec3(0.0, 0.0, 1.0); }
+    }
+  }
+  if (skin == 1 && side && ex.x > 0.9 && ex.y > 0.8) { // 开窗墙面
     float n = max(1.0, floor(ex.x * 2.0 / 1.7)); float w = ex.x * 2.0 / n; float cell = floor((uv.x + ex.x) / w);
     vec2 c = vec2((fract((uv.x + ex.x) / w) - 0.5) * w, uv.y - ex.y * 0.12);
     vec2 hs = vec2(0.52, min(0.68, ex.y * 0.55)); vec2 d = abs(c) - hs;
     float r = h21(vec2(cell, floor(seed * 99.0)));
-    bool dead = skin == 5 || r < 0.05 + dmg;
+    bool dead = r < 0.05 + dmg;
     // 窗台与台下的流水痕
     if (abs(c.x) < hs.x + 0.08 && c.y < -hs.y && c.y > -hs.y - 0.09) { col = vec3(0.42, 0.41, 0.38) * (0.8 + 0.4 * big); pN = vec3(0.0, c.y > -hs.y - 0.03 ? 0.7 : 0.0, 1.0); pRough = 0.85; }
     else if (d.x < 0.02 && c.y < -hs.y) col *= 1.0 - 0.35 * smoothstep(-hs.y - 0.8, -hs.y, c.y) * vn(vec2(tx.x * 9.0, 1.0));
@@ -215,7 +282,7 @@ const FRAG_BODY = /* glsl */ `
       else if (g.y < -1.35) col *= 0.75; }
   }
   // 棱边倒角：细一圈法线外翻，光照下边缘会亮起来
-  if (mat != 4 && mat != 0 && skin != 6 && !cut && min(ex.x, ex.y) > 0.06) {
+  if (mat != 4 && mat != 0 && skin != 6 && skin != 13 && skin != 16 && !cut && min(ex.x, ex.y) > 0.06) {
     vec2 b = smoothstep(vec2(0.022), vec2(0.0), ex - abs(uv)) * sign(uv); pN.xy += b * 0.8; col *= 1.0 + 0.10 * max(abs(b.x), abs(b.y));
   }
   // 裂纹：越伤越密，露出内芯
@@ -386,13 +453,14 @@ class Batch {
 }
 
 /** 钢构件截面：长条形的画成工字钢或圆管，其余保持板状 */
-type Shape = 'box' | 'ibeam' | 'pipe' | 'lattice' | 'disc' | 'arc' | 'blade' | 'shaped';
+type Shape = 'ragged' | 'box' | 'ibeam' | 'pipe' | 'lattice' | 'disc' | 'arc' | 'blade' | 'shaped';
 function profile(pc: Piece): { shape: Shape; axis: 0 | 1 | 2 } {
   const h = [pc.half.x, pc.half.y, pc.half.z];
   const axis = (h[1] >= h[0] && h[1] >= h[2] ? 1 : h[0] >= h[2] ? 0 : 2) as 0 | 1 | 2;
   const rest = h.filter((_, i) => i !== axis);
   const d = pc.member?.def;
   if (d && !pc.chunk && d.half.x === pc.half.x && d.half.y === pc.half.y && d.half.z === pc.half.z) {
+    if (d.cut) return { shape: 'ragged', axis: 1 };
     if (d.arc) return { shape: 'arc', axis: 1 };
     if (d.skin === 'disc') return { shape: 'disc', axis: 1 };
     if (isShaped(d.skin)) return { shape: 'shaped', axis: d.skin === 'slew' || d.skin === 'cab' || d.skin === 'slabs' || d.skin === 'hook' ? 1 : axis };
@@ -433,6 +501,7 @@ export class PieceRenderer {
   private arc: Batch;
   private arcMat: Surface;
   private depth = arcDepth();
+  private fine: number;
   private chunks: Batch[];
   private bars: THREE.InstancedMesh;
   private barUsed = 0;
@@ -443,6 +512,7 @@ export class PieceRenderer {
   moved = true;
 
   constructor(private scene: THREE.Object3D, cap: number, q: Quality) {
+    this.fine = q === 'low' ? 0.3 : q === 'medium' ? 0.17 : 0.12;
     this.mat = pieceMaterial(this.uniforms, q);
     this.barMat = q === 'low' ? new THREE.MeshLambertMaterial({ color: 0x5a3a28 }) : new THREE.MeshStandardMaterial({ color: 0x5a3a28, roughness: 0.75, metalness: 0.4 });
     const box = new THREE.BoxGeometry(1, 1, 1);
@@ -470,6 +540,19 @@ export class PieceRenderer {
     return b;
   }
 
+  /** 断口几何：同尺寸、同断边的共用三种花样 */
+  private raggedBatch(pc: Piece): Batch {
+    const d = pc.member!.def, h = pc.half, arc = d.arc, thinX = !!arc || h.x < h.z, w = (thinX ? h.z : h.x) * 2, t = (thinX ? h.x : h.z) * 2, seed = pc.id % 3;
+    const key = ['cut', d.cut, seed, thinX, arc ? arc.r.toFixed(2) : 0, ...[w, h.y * 2, t].map((v) => v.toFixed(2))].join();
+    let b = this.shaped.get(key);
+    if (!b) {
+      const g = raggedPanel(w, h.y * 2, t, d.cut!, seed * 17 + d.cut!, arc?.r ?? 0, this.fine);
+      if (thinX && !arc) g.rotateY(-Math.PI / 2); // 宽从 X 转到 +Z
+      this.shaped.set(key, (b = new Batch(g, this.mat, 4, this.scene)));
+    }
+    return b;
+  }
+
   has(id: number): boolean { return this.slots[id] !== undefined; }
 
   add(pc: Piece, p: V3, q: Q4): void {
@@ -479,8 +562,8 @@ export class PieceRenderer {
     const turn = pf.axis === 1 ? null : TURN[pf.axis];
     if (pf.axis === 0) [hx, hy] = [hy, hx];
     else if (pf.axis === 2) [hy, hz] = [hz, hy];
-    const raw = pf.shape === 'shaped';
-    const batch = raw ? this.shapedBatch(pc.member!.def.skin!, hx, hy, hz) : pf.shape === 'arc' ? this.arc : pf.shape === 'disc' ? this.disc : pf.shape === 'lattice' ? this.lattice : pf.shape === 'blade' ? this.blade : pf.shape === 'ibeam' ? this.ibeam : pf.shape === 'pipe' ? this.pipe : pc.chunk ? this.chunks[pc.id % 3] : this.box;
+    const rag = pf.shape === 'ragged', raw = pf.shape === 'shaped' || rag;
+    const batch = rag ? this.raggedBatch(pc) : raw ? this.shapedBatch(pc.member!.def.skin!, hx, hy, hz) : pf.shape === 'arc' ? this.arc : pf.shape === 'disc' ? this.disc : pf.shape === 'lattice' ? this.lattice : pf.shape === 'blade' ? this.blade : pf.shape === 'ibeam' ? this.ibeam : pf.shape === 'pipe' ? this.pipe : pc.chunk ? this.chunks[pc.id % 3] : this.box;
     if (raw) hx = hy = hz = 1;
     const i = batch.alloc();
     let bar = -1;
@@ -499,8 +582,9 @@ export class PieceRenderer {
     _v.set(p.x, p.y, p.z).applyQuaternion(inv);
     // 瓦片、压型板的纹路顺着坡向
     const ax = Math.abs(new THREE.Vector3(1, 0, 0).applyQuaternion(_q).y), az = Math.abs(new THREE.Vector3(0, 0, 1).applyQuaternion(_q).y);
-    batch.rest.setXYZW(i, _v.x, _v.y, _v.z, raw ? 2 : (pc.mat === 'tile' || pc.skin === 'sheet') && ax > az + 0.05 ? 1 : 0);
+    batch.rest.setXYZW(i, _v.x, _v.y, _v.z, rag ? (pc.member!.def.arc || pc.half.x < pc.half.z ? 4 : 3) : raw ? 2 : (pc.mat === 'tile' || pc.skin === 'sheet') && ax > az + 0.05 ? 1 : 0);
     const arc = pc.member?.def.arc;
+    if (rag && arc) batch.rest.setXYZW(i, 0, p.y, arc.u, 4);
     if (pf.shape === 'arc' && arc) { batch.arc!.setXY(i, arc.r, arc.slope); batch.arc!.needsUpdate = true; batch.rest.setXYZW(i, 0, p.y, arc.u, 0); }
     batch.rest.needsUpdate = true;
   }

@@ -15,7 +15,8 @@ const C = (c: number, o: Partial<Fin> = {}): Fin => fin(c, o);
 const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
 
 /** 模型约定：贴墙面在 z=0，朝外为 +Z，原点在挂点；屋顶件原点在底面中心 */
-const MAKE: Record<DecorKind, { f: (k: Kit) => void; rough: number; metal: number }> = {
+type Mark = 'mark0' | 'mark1' | 'mark2';
+const MAKE: Record<Exclude<DecorKind, Mark>, { f: (k: Kit) => void; rough: number; metal: number }> = {
   sill: { rough: 0.85, metal: 0, f: (k) => k.rbox(1.22, 0.07, 0.16, 0.012, C(0x9c988e), 0, -0.035, 0.06).box(1.2, 0.05, 0.09, C(0x9c988e), 0, 1.42, 0.045) },
   cage: { rough: 0.6, metal: 0.35, f: (k) => {
     const b = C(0x6e6a63), W = 0.6, H = 1.42, D = 0.34;
@@ -67,6 +68,29 @@ const MAKE: Record<DecorKind, { f: (k: Kit) => void; rough: number; metal: numbe
   rail: { rough: 0.55, metal: 0.3, f: (k) => { const b = C(0xb98f2a); for (const y of [0.5, 1.0]) k.bar(V(-0.5, y, 0), V(0.5, y, 0), 0.022, b, 6); k.bar(V(-0.5, 0, 0), V(-0.5, 1.02, 0), 0.024, b, 6).box(1, 0.1, 0.012, b, 0, 0.06, 0); } },
   duct: { rough: 0.35, metal: 0.7, f: (k) => { k.rbox(1, 0.42, 0.42, 0.02, C(0xa9afb3), 0, 0.42, 0); for (const x of [-0.48, 0, 0.48]) k.box(0.03, 0.47, 0.47, C(0x8f9599), x, 0.42, 0); for (const x of [-0.35, 0.35]) k.box(0.04, 0.22, 0.4, C(0x55585a), x, 0.11, 0); } },
   flange: { rough: 0.5, metal: 0.5, f: (k) => { k.cyl(0.5, 0.5, 0.12, 'y', C(0x8a8e90), 0, 0, 0, 20); for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2; k.cyl(0.03, 0.03, 0.2, 'y', C(0x5a5d5f), Math.cos(a) * 0.42, 0, Math.sin(a) * 0.42, 6); } } },
+  // ── 炸裂、外露的钢筋；粮库设备 ──
+  rebar: { rough: 0.85, metal: 0.15, f: (k) => {
+    const c = [C(0x5c3a28), C(0x6b4630), C(0x49352a)], h = (n: number): number => { const v = Math.sin(n * 91.7 + 3.1) * 43758.5; return v - Math.floor(v) - 0.5; };
+    for (let i = 0; i < 6; i++) { const x = -0.42 + i * 0.168, a = h(i), b = h(i + 9), L = 0.42 + 0.55 * (h(i + 20) + 0.5); k.tube([[x, -0.5, 0], [x, 0, 0], [x + a * 0.06, L * 0.45, b * 0.10 + 0.03], [x + a * 0.22, L * 0.8, b * 0.34 + 0.08], [x + a * 0.44, L * (0.92 + a * 0.3), b * 0.75 + 0.16]], 0.0115, c[i % 3], 4); }
+    for (let j = 0; j < 3; j++) { const y = 0.04 + j * 0.2, e = 0.5 - j * 0.09; k.tube([[-e, y + h(j) * 0.1, h(j + 4) * 0.06 + j * 0.03], [-0.15, y + h(j + 1) * 0.12, 0.03 * j + 0.02], [0.2, y + h(j + 2) * 0.12, h(j + 6) * 0.1 + 0.03 * j], [e * 0.96, y + h(j + 3) * 0.2, h(j + 7) * 0.16 + 0.04 * j]], 0.009, c[(j + 1) % 3], 4); }
+  } },
+  dangle: { rough: 0.95, metal: 0, f: (k) => {
+    const r = C(0x5c3a28);
+    for (const [x, L, s, q] of [[-0.32, 0.7, 0.26, 0.4], [0.05, 1.15, 0.36, -0.5], [0.36, 0.5, 0.2, 0.9]]) { k.tube([[x, 0.2, 0], [x + 0.02, -L * 0.5, 0.05], [x + 0.05 * q, -L, 0.03]], 0.011, r, 4).tube([[x + 0.1, 0.2, 0], [x + 0.09, -L * 0.55, 0.02], [x + 0.08, -L, 0.05]], 0.010, r, 4).box(s, s * 0.8, s * 0.55, C(0x8f897d), x + 0.05, -L - s * 0.3, 0.04, 0.3 * q, 0.6 * q, 0.5 * q).box(s * 0.6, s * 0.5, s * 0.5, C(0x9c968a), x + 0.05 + s * 0.35 * q, -L - s * 0.5, 0.06, q, 0.2, -0.4 * q); }
+  } },
+  louver: { rough: 0.7, metal: 0.3, f: (k) => { k.box(1.0, 1.0, 0.03, C(0x1d1f20), 0, 0, 0.0); for (const x of [-0.5, 0.5]) k.box(0.05, 1.05, 0.1, C(0x6f7370), x, 0, 0.04); for (const y of [-0.5, 0.5]) k.box(1.05, 0.05, 0.1, C(0x6f7370), 0, y, 0.04); for (let i = 0; i < 9; i++) k.box(0.96, 0.012, 0.11, C(0x85897f), 0, -0.44 + i * 0.11, 0.045, 0.7); } },
+  gate: { rough: 0.6, metal: 0.25, f: (k) => {
+    k.box(1.08, 1.04, 0.05, C(0x4b4d4b), 0, 0.52, 0.0);
+    for (const s of [-1, 1]) { k.box(0.485, 0.97, 0.05, C(0x5a6e66), s * 0.25, 0.49, 0.045); for (let i = 0; i < 5; i++) k.box(0.02, 0.95, 0.02, C(0x506259), s * (0.06 + i * 0.095), 0.49, 0.078); for (const y of [0.12, 0.5, 0.88]) k.box(0.47, 0.035, 0.03, C(0x4a5b53), s * 0.25, y, 0.08); k.box(0.012, 0.16, 0.03, C(0x2a2c2c), s * 0.03, 0.5, 0.1); }
+  } },
+  cyclone: { rough: 0.45, metal: 0.5, f: (k) => {
+    const g = C(0x9aa09c), d = C(0x6f7572);
+    k.lathe([[0.09, 0], [0.12, 0.3], [0.62, 1.7], [0.64, 1.72], [0.64, 2.9], [0.6, 2.95], [0.2, 2.98], [0.2, 3.5], [0, 3.5]], 'y', g, 0, 0.7, 0, 22).cyl(0.68, 0.68, 0.06, 'y', d, 0, 2.42, 0, 22).cyl(0.68, 0.68, 0.06, 'y', d, 0, 3.55, 0, 22);
+    k.box(1.3, 0.42, 0.34, g, 0.75, 3.3, 0.42).tube([[0, 4.1, 0], [0, 4.7, 0], [0.4, 5.0, 0], [1.4, 5.0, 0]], 0.2, g, 10);
+    for (const [x, z] of [[-0.6, -0.6], [0.6, -0.6], [-0.6, 0.6], [0.6, 0.6]]) k.box(0.08, 2.4, 0.08, d, x, 1.2, z); for (const s of [-1, 1]) k.box(1.2, 0.07, 0.07, d, 0, 2.3, s * 0.6).box(0.07, 0.07, 1.2, d, s * 0.6, 2.3, 0);
+  } },
+  spout: { rough: 0.5, metal: 0.45, f: (k) => { k.cyl(0.16, 0.16, 1, 'y', C(0x8d938f), 0, 0.5, 0, 14); for (const y of [0.02, 0.98]) k.cyl(0.21, 0.21, 0.03, 'y', C(0x676c69), 0, y, 0, 14); } },
+  hopper: { rough: 0.5, metal: 0.45, f: (k) => { const g = C(0x8b918c), d = C(0x5d6260); k.lathe([[4.5, 0.1], [4.5, 0], [0.42, -2.35], [0.42, -2.75], [0.36, -2.75], [0.36, -2.3], [4.4, 0.1]], 'y', g, 0, 0, 0, 28).box(1.1, 0.16, 1.1, d, 0, -2.6, 0); for (let i = 0; i < 12; i++) { const a = (i / 12) * Math.PI * 2; k.bar(V(Math.cos(a) * 4.46, -0.04, Math.sin(a) * 4.46), V(Math.cos(a) * 0.5, -2.36, Math.sin(a) * 0.5), 0.035, d, 5); } } },
   // ── 塔吊 ──
   pad: { rough: 0.95, metal: 0, f: (k) => {
     k.rbox(6.4, 0.5, 6.4, 0.05, C(0xa7a298), 0, -0.13, 0);
@@ -109,8 +133,23 @@ const MAKE: Record<DecorKind, { f: (k: Kit) => void; rough: number; metal: numbe
   frame: { rough: 0.6, metal: 0.05, f: (k) => { const w = C(0x6d4b30); for (const x of [-0.5, 0.5]) k.box(0.06, 1, 0.09, w, x * 0.94, 0.5, 0); for (const y of [0.03, 0.97]) k.box(1, 0.06, 0.09, w, 0, y, 0); k.box(0.045, 0.94, 0.07, w, 0, 0.5, 0).box(0.94, 0.03, 0.05, w, 0, 0.66, 0); } },
 };
 
+/** 刷在筒仓上的字：一层半透明的旧红漆，贴着弧面，字底被雨水和日晒磨掉一些 */
+const MARKS = '临汐粮', isMark = (k: DecorKind): k is Mark => k.startsWith('mark');
+function markMesh(k: Mark, n: number): THREE.InstancedMesh {
+  const c = document.createElement('canvas'), g = c.getContext('2d')!, r = new Rng(k.charCodeAt(4)); c.width = c.height = 256;
+  g.fillStyle = '#8e2a1e'; g.font = '900 226px "PingFang SC","Microsoft YaHei","Noto Sans SC","Noto Sans CJK SC",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(MARKS[Number(k[4])], 128, 138);
+  g.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 90; i++) { const x = r.range(0, 256), y = r.range(0, 256); g.globalAlpha = r.range(0.05, 0.4); g.fillRect(x, y, r.range(1, 5), r.range(12, 90)); }
+  for (let i = 0; i < 260; i++) { g.globalAlpha = r.range(0.2, 0.9); g.beginPath(); g.arc(r.range(0, 256), r.range(0, 256), r.range(0.5, 3.2), 0, 7); g.fill(); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  const R = 4.75, Ro = R + 0.24, geo = new THREE.PlaneGeometry(1, 1, 10, 1), p = geo.getAttribute('position'), nm = geo.getAttribute('normal');
+  for (let i = 0; i < p.count; i++) { const a = p.getX(i) * 0.49; p.setXYZ(i, Ro * Math.sin(a), p.getY(i) * 2.7, Ro * Math.cos(a) - R); nm.setXYZ(i, Math.sin(a), 0, Math.cos(a)); }
+  const o = { map: t, transparent: true, opacity: 0.78, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 };
+  return new THREE.InstancedMesh(geo, matQuality() === 'low' ? new THREE.MeshLambertMaterial(o) : new THREE.MeshStandardMaterial({ ...o, roughness: 0.9 }), n);
+}
+
 const geos = new Map<string, THREE.BufferGeometry>();
-function geometry(k: DecorKind): THREE.BufferGeometry {
+function geometry(k: Exclude<DecorKind, Mark>): THREE.BufferGeometry {
   const key = `${k}-${matQuality() === 'low'}`;
   let g = geos.get(key);
   if (!g) { const kit = new Kit(); MAKE[k].f(kit); geos.set(key, (g = kit.single())); }
@@ -119,7 +158,7 @@ function geometry(k: DecorKind): THREE.BufferGeometry {
 
 export interface DecorSpot { kind: DecorKind; piece: number; local: THREE.Matrix4; tint?: number }
 
-interface Batch { mesh: THREE.InstancedMesh; n: number }
+interface Batch { mesh: THREE.InstancedMesh; n: number; flat: boolean }
 /** fallen：已经脱落，记着躺在地上的位姿 */
 interface Inst { b: Batch; i: number; local: THREE.Matrix4; on: boolean; fallen: THREE.Matrix4 | null }
 interface Fall { x: Inst; p: THREE.Vector3; q: THREE.Quaternion; s: THREE.Vector3; v: THREE.Vector3; w: THREE.Vector3; rest: number }
@@ -138,12 +177,11 @@ export class DecorRenderer {
     const count = new Map<DecorKind, number>();
     for (const s of spots) count.set(s.kind, (count.get(s.kind) ?? 0) + 1);
     for (const [k, n] of count) {
-      const def = MAKE[k];
-      const mesh = new THREE.InstancedMesh(geometry(k), propMat(0xffffff, { vcol: true, rough: def.rough, metal: def.metal, tex: 'plaster', scale: 1.3 }), n);
+      const mesh = isMark(k) ? markMesh(k, n) : new THREE.InstancedMesh(geometry(k), propMat(0xffffff, { vcol: true, rough: MAKE[k].rough, metal: MAKE[k].metal, tex: 'plaster', scale: 1.3 }), n);
       mesh.frustumCulled = false;
-      mesh.castShadow = k !== 'cable' && k !== 'mullion' && k !== 'sill';
+      mesh.castShadow = !isMark(k) && k !== 'cable' && k !== 'mullion' && k !== 'sill';
       mesh.receiveShadow = true;
-      this.batches.set(k, { mesh, n: 0 });
+      this.batches.set(k, { mesh, n: 0, flat: isMark(k) });
       this.group.add(mesh);
     }
     const c = new THREE.Color();
@@ -174,6 +212,7 @@ export class DecorRenderer {
   shed(id: number, v: V3): void {
     for (const x of this.byPiece.get(id) ?? []) {
       if (!x.on || x.fallen) continue;
+      if (x.b.flat) { this.set(x, ZERO); x.on = false; continue; } // 刷上去的字跟着墙皮一起没了
       const k = (): number => Math.random() - 0.5;
       const f: Fall = { x, p: new THREE.Vector3(), q: new THREE.Quaternion(), s: new THREE.Vector3(), v: new THREE.Vector3(v.x + k() * 1.5, v.y + k(), v.z + k() * 1.5), w: new THREE.Vector3(k() * 5, k() * 3, k() * 5), rest: 0 };
       x.b.mesh.getMatrixAt(x.i, _m);
@@ -245,12 +284,11 @@ export function autoDecor(sim: Simulation, seed: number, opt: { homes?: boolean 
       const s = at > c ? 1 : -1;
       const ry = alongX ? (s > 0 ? 0 : Math.PI) : s * (Math.PI / 2);
       const put = (kind: DecorKind, u: number, y: number, off = 0, sx = 1, sy = 1, tint?: number): void => { const w = t + off; const q = alongX ? s * u : -s * u; if (alongX) add(kind, pc, q, y, s * w, ry, sx, sy, 1, tint); else add(kind, pc, s * w, y, q, ry, sx, sy, 1, tint); };
-      if ((d.skin === 'window' || d.skin === 'burnt') && L > 0.9) {
+      if (d.skin === 'window' && L > 0.9) {
         const n = Math.max(1, Math.floor((L * 2) / 1.7)), w = (L * 2) / n, hs = Math.min(0.68, h.y * 0.55), y0 = h.y * 0.12 - hs;
         for (let i = 0; i < n; i++) {
           const u = -L + (i + 0.5) * w;
           put('sill', u, y0, 0, 1, (hs * 2) / 1.36);
-          if (d.skin === 'burnt') continue;
           const k = r.next();
           if (home && k < 0.34) put('cage', u, y0 - 0.02, 0, 0.95, (hs * 2 + 0.06) / 1.42, r.next() < 0.5 ? 0xffffff : 0xb98a70);
           else if (home && k < 0.46) put('awning', u, y0 + hs * 2 + 0.22, 0, 0.92, 1, r.next() < 0.5 ? 0xffffff : 0xc9b8a0);
@@ -261,7 +299,7 @@ export function autoDecor(sim: Simulation, seed: number, opt: { homes?: boolean 
       if (d.skin === 'curtain' && !low) for (let u = -L + 1.25; u < L - 0.2; u += 1.25) put('mullion', u, 0, 0, 1, h.y * 2);
       // 落水管：贴着外墙端头，一层接一层
       const end = alongX ? d.pos.x : d.pos.z, lo = alongX ? B.x0 : B.z0;
-      if (end - L - lo < 0.5 && d.skin !== 'curtain') put('pipe', (alongX ? s : -s) * (-L + 0.22), -h.y - 0.1, 0, 1, h.y * 2 + 0.2);
+      if (end - L - lo < 0.5 && (d.skin === 'window' || (!d.skin && d.mat !== 'concrete'))) put('pipe', (alongX ? s : -s) * (-L + 0.22), -h.y - 0.1, 0, 1, h.y * 2 + 0.2);
       if (d.kind === 'wall' && d.skin === 'window' && d.pos.y < 2 && r.next() < 0.12) put('light', 0, h.y * 0.72);
     } else if (d.kind === 'slab' && Math.abs(d.pos.y + h.y - B.top) < 0.05 && h.x > 1.2 && h.z > 1.2) {
       // 屋面：外沿压顶，中间放水箱、太阳能、通风管

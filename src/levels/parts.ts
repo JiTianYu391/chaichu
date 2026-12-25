@@ -106,7 +106,7 @@ export interface ShellSpec {
   R: (y: number) => number;
   t: number; mat: MatId; kind?: Kind;
   tint?: (k: number, i: number) => number | undefined;
-  skin?: string;
+  skin?: string | ((k: number, i: number) => string | undefined);
   /** 缺掉的块 */
   skip?: (k: number, i: number) => boolean;
   /** 底圈是否直接落地 */
@@ -125,7 +125,7 @@ export function shell(bp: Blueprint, s: ShellSpec): number[][] {
     for (let i = 0; i < N; i++) {
       if (s.skip?.(k, i)) { ids[k].push(-1); continue; }
       const a = (Math.PI * 2 * (i + 0.5)) / N, c = at(r, a, (y0 + y1) / 2);
-      const id = bp.box(s.kind ?? 'ring', s.mat, c.x, c.y, c.z, s.t, L, seg, { q: qMul(yaw(-a), qAxis(v3(0, 0, 1), -tilt)), tint: s.tint?.(k, i), skin: s.skin, arc: { r, slope, u: -a * r } });
+      const id = bp.box(s.kind ?? 'ring', s.mat, c.x, c.y, c.z, s.t, L, seg, { q: qMul(yaw(-a), qAxis(v3(0, 0, 1), -tilt)), tint: s.tint?.(k, i), skin: typeof s.skin === 'function' ? s.skin(k, i) : s.skin, arc: { r, slope, u: a * r } });
       ids[k].push(id);
       const p = at(r0, a, y0), w = 2 * r0 * Math.tan(Math.PI / N);
       if (k === 0) { if (s.ground !== false) bp.connect(id, -1, p, v3(0, -1, 0), s.t, w, { t1: v3(Math.cos(a), 0, Math.sin(a)), cls: `${g}:${s.name}-foot` }); }
@@ -140,29 +140,63 @@ export function shell(bp: Blueprint, s: ShellSpec): number[][] {
   return ids;
 }
 
-/** 把已经搭好的部分绕地面整体歪向 +X：塔身倾斜以后重心偏过去，缺口开对了就会朝那边倒 */
-export function lean(bp: Blueprint, a: number): void {
-  const R = qAxis(v3(0, 0, 1), -a);
+/** 把已经搭好的部分绕地面整体歪过去（to 为平面方位角，0 = +X）：倾斜以后重心偏过去，缺口开对了就会朝那边倒 */
+export function lean(bp: Blueprint, a: number, to = 0): void {
+  const wx = a * Math.sin(to), wz = -a * Math.cos(to), R = qAxis(v3(Math.sin(to), 0, -Math.cos(to)), a);
   for (const m of bp.members) { m.pos = qRot(R, m.pos); m.q = qMul(R, m.q); }
   for (const j of bp.joints) { j.p = qRot(R, j.p); j.n = qRot(R, j.n); j.t1 = qRot(R, j.t1); j.t2 = qRot(R, j.t2); }
-  for (const d of bp.decor) { const p = qRot(R, d); d.x = p.x; d.y = p.y; d.z = p.z; d.rz = (d.rz ?? 0) - a * Math.cos(d.ry ?? 0); d.rx = (d.rx ?? 0) - a * Math.sin(d.ry ?? 0); }
+  for (const d of bp.decor) { const p = qRot(R, d); d.x = p.x; d.y = p.y; d.z = p.z; const c = Math.cos(d.ry ?? 0), s = Math.sin(d.ry ?? 0); d.rx = (d.rx ?? 0) + wx * c - wz * s; d.rz = (d.rz ?? 0) + wx * s + wz * c; }
 }
 
 /** 四片墙围成的方井：提升塔、通风楼。返回 ids[层][东 南 西 北] */
-export function well(bp: Blueprint, cx: number, cz: number, hw: number, lv: number, n: number, t: number, name: string, tint: (k: number, i: number) => number, skin?: (k: number, i: number) => string | undefined): number[][] {
+export function well(bp: Blueprint, cx: number, cz: number, hw: number, lv: number, n: number, t: number, name: string, tint: (k: number, i: number) => number, skin?: (k: number, i: number) => string | undefined, skip?: (k: number, i: number) => boolean): number[][] {
   const out: number[][] = [], g = bp.group, f = hw - t / 2;
   for (let k = 0; k < n; k++) {
     out.push([]);
     const y = (k + 0.5) * lv;
     for (let i = 0; i < 4; i++) {
+      if (skip?.(k, i)) { out[k].push(-1); continue; }
       const nx = [1, 0, -1, 0][i], nz = [0, 1, 0, -1][i], w = nz ? hw * 2 : hw * 2 - t * 2, x = cx + nx * f, z = cz + nz * f;
       const id = bp.box('wall', 'concrete', x, y, z, nz ? w : t, lv, nz ? t : w, { tint: tint(k, i), skin: skin?.(k, i) });
-      bp.connect(k ? out[k - 1][i] : id, k ? id : -1, v3(x, k * lv, z), v3(0, k ? 1 : -1, 0), nz ? w : t, nz ? t : w, { t1: v3(1, 0, 0), cls: `${g}:${name}${k ? '' : 'foot'}` });
+      if (!k || out[k - 1][i] >= 0) bp.connect(k ? out[k - 1][i] : id, k ? id : -1, v3(x, k * lv, z), v3(0, k ? 1 : -1, 0), nz ? w : t, nz ? t : w, { t1: v3(1, 0, 0), cls: `${g}:${name}${k ? '' : 'foot'}` });
       out[k].push(id);
     }
-    for (const [i, j, sx, sz] of [[0, 1, 1, 1], [2, 1, -1, 1], [2, 3, -1, -1], [0, 3, 1, -1]]) bp.connect(out[k][i], out[k][j], v3(cx + sx * f, y, cz + sz * (hw - t)), v3(0, 0, sz), t, lv, { t1: v3(1, 0, 0), cls: `${g}:${name}edge` });
+    for (const [i, j, sx, sz] of [[0, 1, 1, 1], [2, 1, -1, 1], [2, 3, -1, -1], [0, 3, 1, -1]]) if (out[k][i] >= 0 && out[k][j] >= 0) bp.connect(out[k][i], out[k][j], v3(cx + sx * f, y, cz + sz * (hw - t)), v3(0, 0, sz), t, lv, { t1: v3(1, 0, 0), cls: `${g}:${name}edge` });
   }
   return out;
+}
+
+/**
+ * 把一块墙或筒壁标成炸裂的，断边上伸出弯钢筋。cut 见 MemberDef.cut。
+ * 要在 grow() 之后调用：钢筋按真实尺寸摆。
+ */
+export function fray(bp: Blueprint, id: number, cut: number, r: () => number): void {
+  const m = bp.members[id]; if (!cut) return;
+  m.cut = cut;
+  const thinX = !!m.arc || m.half.x < m.half.z, N = qRot(m.q, thinX ? v3(1, 0, 0) : v3(0, 0, 1)), U = qRot(m.q, thinX ? v3(0, 0, 1) : v3(1, 0, 0)), Y = qRot(m.q, v3(0, 1, 0)), hu = thinX ? m.half.z : m.half.x, hv = m.half.y;
+  const amp = Math.min(1.5, 0.6 * Math.min(hu, hv)), ry = Math.atan2(N.x, N.z), s = U.x * N.z - U.z * N.x > 0 ? 1 : -1;
+  const run = (along: V3, half: number, out: V3, reach: number, rz: number, lump: boolean): void => {
+    const n = Math.max(1, Math.round((half * 2) / 1.05)), w = (half * 2) / n;
+    for (let i = 0; i < n; i++) {
+      if (r() < 0.16) continue; // 有几段钢筋齐根断了
+      const p = add(add(m.pos, mul(along, -half + (i + 0.5) * w)), mul(out, reach - amp * (0.25 + 0.3 * r())));
+      const hang = lump && r() < 0.3;
+      bp.decor.push({ kind: hang ? 'dangle' : 'rebar', member: id, x: p.x, y: p.y, z: p.z, ry, rz: hang ? 0 : rz + (r() - 0.5) * 0.3, sx: hang ? 1 : w, sy: hang ? 0.8 + r() * 0.5 : 0.55 + r() * 0.8, sz: hang ? 1 : 0.7 + r() });
+    }
+  };
+  if (cut & 1) run(U, hu, Y, hv, 0, false);
+  if (cut & 2) run(U, hu, mul(Y, -1), hv, Math.PI, true);
+  if (cut & 4) run(Y, hv, mul(U, -1), hu, (s * Math.PI) / 2, false);
+  if (cut & 8) run(Y, hv, U, hu, (-s * Math.PI) / 2, false);
+}
+/** 一格格的壳体里，挨着缺口的那几边 */
+export function frayHoles(bp: Blueprint, ids: number[][], r: () => number, top = false): void {
+  const N = ids[0].length;
+  ids.forEach((ring, k) => ring.forEach((id, i) => {
+    if (id < 0) return;
+    const gone = (a: number, b: number): boolean => ids[a] !== undefined && ids[a][(b + N) % N] < 0;
+    fray(bp, id, (gone(k + 1, i) || (top && k === ids.length - 1) ? 1 : 0) | (gone(k - 1, i) ? 2 : 0) | (gone(k, i - 1) ? 4 : 0) | (gone(k, i + 1) ? 8 : 0), r);
+  }));
 }
 
 export const mid = (a: V3, b: V3): V3 => mul(add(a, b), 0.5);

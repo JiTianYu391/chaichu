@@ -224,15 +224,16 @@ export const SPANS: LevelDef[] = [
 export const RUINS: LevelDef[] = [
   {
     id: 'silo', name: '粉尘爆炸后的粮仓', tag: '粮仓', client: '临汐市应急管理局', theme: 'ruin', time: 'overcast', radius: 32,
-    brief: '粉尘把最东边那座筒仓掀开了半边，输送廊还挂在上头晃。南边磨坊里堆着没来得及搬的粮，那是全镇过冬的口粮。',
-    tip: '炸开的那座已经站不稳了，别从它底下走。先动它，还是先动好的那三座，结果很不一样。',
+    mounds: [{ x: 14.2, z: 10.6, rx: 6.2, rz: 5.0, h: 2.7, grain: true }, { x: 25.5, z: 8.2, rx: 4.6, rz: 2.8, h: 1.3, rubble: true }],
+    brief: '粉尘从工作塔一路炸到最东边那座筒仓：仓顶掀没了，筒壁炸开一个大口子，粮食淌了一地，输送廊断在半空。南边磨坊里堆着没来得及搬的粮，那是全镇过冬的口粮。',
+    tip: '筒仓底下是一圈支墩，车从中间开进去。整排仓已经往北歪了两度：把每座仓北边的三个墩子断掉，它自己会往北倒，磨坊就没事。墩子厚，药包威力低于 3 级只崩得掉一层皮。',
     build: silos, fee: 72000, scrap: 0.25, alarm: 150, lateFee: 220, neighborCost: 50000,
-    goals: [{ type: 'demolish', min: 0.8, text: '拆除至少 80%' }, { type: 'neighbor', max: 0.15, text: '磨坊损坏不超过 15%' }],
+    goals: [{ type: 'demolish', min: 0.75, text: '拆除至少 75%' }, { type: 'neighbor', max: 0.2, text: '磨坊损坏不超过 20%' }],
     extras: [{ type: 'neighbor', max: 0.03, text: '磨坊损坏不超过 3%', reward: 9000 }, { type: 'budget', max: 6500, text: '耗材不超过 ¥6,500', reward: 7000 }],
     items: [
       page(15, 'silo', -10, -8.6, '西边两座筒仓北侧', '灾后的房子会骗人：看着站着的，里头断了；看着歪着的，还能撑十年。敲一敲，听一听，别信眼睛。'),
-      { id: 'silo-scale', name: '老地磅铜砣', value: 5200, pos: v3(19, 0.25, 9), hint: '提升塔西南侧' },
-      { id: 'silo-seed', name: '一罐留种的麦子', value: 4600, pos: v3(-4.6, 0.25, 21.4), hint: '磨坊西北角外' },
+      { id: 'silo-scale', name: '老地磅铜砣', value: 5200, pos: v3(20.4, 0.25, 6.4), hint: '工作塔西南角' },
+      { id: 'silo-seed', name: '一罐留种的麦子', value: 4600, pos: v3(-4.6, 0.25, 25.6), hint: '磨坊西北角外' },
     ],
     spawn: { pos: v3(-13, 0, 27), yaw: -0.1 }, truck: { pos: v3(-22, 0, 31), yaw: -0.4 },
   },
@@ -241,7 +242,7 @@ export const RUINS: LevelDef[] = [
     brief: '烧了一夜，中间两榀钢架软得像面条，随时会带着旁边的一起躺下。北边仓库里还有没烧的货，也还有人要领的工资。',
     tip: '过火的钢只剩两三成力气。看受力图里最红的那几根，碰一下可能就全来了，先想好自己站哪儿。架子倒了，砖墙多半还立着，拿推土机去推。',
     build: burntWorks, fee: 62000, scrap: 0.25, alarm: 120, lateFee: 220, neighborCost: 45000,
-    goals: [{ type: 'demolish', min: 0.85, text: '拆除至少 85%' }, { type: 'neighbor', max: 0.08, text: '仓库损坏不超过 8%' }],
+    goals: [{ type: 'demolish', min: 0.8, text: '拆除至少 80%' }, { type: 'neighbor', max: 0.08, text: '仓库损坏不超过 8%' }],
     extras: [{ type: 'steel', min: 430, text: '回收钢材 430 吨以上', reward: 6000 }, { type: 'time', text: '警报后 120 秒内收工', reward: 7000 }],
     items: [
       page(16, 'burnt', -22.5, 3.6, '厂房西跨', '火最后灭在我手里。那天夜里在白礁，里面那层壳没裂，外面那层全碎了，挂在壳顶上。谁都不敢拆，因为拆歪一点，壳就保不住。'),

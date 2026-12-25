@@ -9,7 +9,13 @@ import type { V3 } from '../core/math';
  *  - 速度与浓度存在一张摊平的三维网格里，每帧做半拉格朗日平流、散度、压力迭代、投影；
  *  - 含尘空气比净空气重，会贴着地面往外铺；楼板砸下来把空气挤出去，用散度源表达；
  *  - 邻楼是实心格子，尘浪会绕开、爬升；
- *  - 每格朝太阳与天顶各量一次光学厚度，得到自阴影；画面用半分辨率光线步进，噪声沿速度方向流动，补出网格分辨不了的翻卷。
+ *  - 每格朝太阳与天顶各量一次光学厚度，得到自阴影；噪声沿速度方向流动，补出网格分辨不了的翻卷。
+ *
+ * 省显卡的办法（体积云常用的那一套：低分辨率步进、逐帧错位、历史复用）：
+ *  - 视线只在约四分之一分辨率上步进，每帧错开不到一个像素，再按深度与上一帧的结果合到半分辨率；
+ *  - 每 4×4×4 格记一个最大浓度，视线遇到空块一步跨过去；
+ *  - 流体每两帧算一次，前后两半分摊到相邻两帧；
+ *  - 着色器进关时在后台编好，不等到起爆那一刻。
  */
 export interface DustBox { cx: number; cz: number; w: number; h: number }
 export interface Solid { x: number; y: number; z: number; hx: number; hy: number; hz: number }
@@ -114,9 +120,18 @@ void main(){
   gl_FragColor = vec4(exp(-od * uK), exp(-up * uK * 0.5), od, 1.0);
 }`;
 
+/** 占位图：每 4×4×4 格（外扩一格，连同插值会碰到的邻格）的最大浓度，空块整块跳过 */
+const OCCUPY = /* glsl */ `${HEAD}${GRID_GLSL}
+uniform sampler2D uS;
+void main(){
+  ivec2 f = ivec2(gl_FragCoord.xy); int bx = int(NX) / 4; ivec3 b = ivec3(f.x % bx, f.x / bx, f.y) * 4; float m = 0.0;
+  for (int y = -1; y < 5; y++) for (int z = -1; z < 5; z++) for (int x = -1; x < 5; x++) m = max(m, at(uS, b + ivec3(x, y, z)).w);
+  gl_FragColor = vec4(m, 0.0, 0.0, 1.0);
+}`;
+
 /** 画面：沿视线步进。rgb 为已乘不透明度的亮度，a 为透过率 */
 const MARCH = /* glsl */ `${HEAD}${GRID_GLSL}
-uniform sampler2D uS, uL, uZ; uniform sampler3D uNoise; uniform mat4 uInv; uniform vec3 uCam, uFwd, uSun, uSunC, uAmb, uTint, uFogC; uniform float uK, uTime, uFrame, uFogK, uGrain;
+uniform sampler2D uS, uL, uZ, uO; uniform sampler3D uNoise; uniform mat4 uInv; uniform vec2 uLow, uHalf, uJit; uniform vec3 uCam, uFwd, uSun, uSunC, uAmb, uTint, uFogC; uniform float uK, uTime, uFrame, uFogK, uGrain;
 float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 float hg(float c, float g){ float k = 1.0 + g * g - 2.0 * g * c; return (1.0 - g * g) / (k * sqrt(k)); }
 /** 约 -2..2，正值处鼓成一团；大团上长小团，像花菜 */
@@ -131,29 +146,41 @@ float detail(vec3 p, vec3 v){
 /** 只看大团的便宜版，用来估算朝太阳方向挡了多少 */
 float rough(vec3 p){ vec4 a = textureLod(uNoise, p / uGrain / 27.0, 0.0); return (a.g * 0.6 + a.b * 0.4 - 0.45) / 0.115; }
 float shape(float d, float n){ return smoothstep(0.0, 0.16, d - 0.24 + clamp(n, -2.2, 2.2) * (0.13 + 0.12 * min(d, 1.0))) * (0.35 + 0.9 * d) + d * 0.10; }
+layout(location = 0) out vec4 oC; layout(location = 1) out vec4 oD;
 void main(){
-  vec4 h = uInv * vec4(vUv * 2.0 - 1.0, 1.0, 1.0); vec3 rd = normalize(h.xyz / h.w - uCam);
-  float zs = textureLod(uZ, vUv, 0.0).r / max(0.05, dot(rd, uFwd));
+  vec2 uv = (gl_FragCoord.xy + uJit) / uLow; vec4 h = uInv * vec4(uv * 2.0 - 1.0, 1.0, 1.0); vec3 rd = normalize(h.xyz / h.w - uCam);
+  // 四个半分辨率深度里，棋盘格一半取近、一半取远：杆件和它背后的尘各有样本可用
+  ivec2 zp = clamp(ivec2(uv * uHalf - 0.5), ivec2(0), ivec2(uHalf) - 2); float za = texelFetch(uZ, zp, 0).r, zb = texelFetch(uZ, zp + ivec2(1, 0), 0).r, zc = texelFetch(uZ, zp + ivec2(0, 1), 0).r, zd = texelFetch(uZ, zp + 1, 0).r;
+  bool odd = ((int(gl_FragCoord.x) + int(gl_FragCoord.y) + int(uFrame)) & 1) == 1; float zs = (odd ? max(max(za, zb), max(zc, zd)) : min(min(za, zb), min(zc, zd))) / max(0.05, dot(rd, uFwd));
   vec3 hi = uLo + N * uCell, i0 = (uLo - uCam) / rd, i1 = (hi - uCam) / rd, mn = min(i0, i1), mx = max(i0, i1);
-  float t0 = max(0.0, max(mn.x, max(mn.y, mn.z))), t1 = min(zs, min(mx.x, min(mx.y, mx.z)));
-  if (t1 <= t0) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
-  float mu = dot(rd, uSun), ph = 0.72 + 0.28 * mix(hg(mu, 0.55), hg(mu, -0.2), 0.45);
-  float base = max(uCell.x * 0.45, (t1 - t0) / float(STEPS) * 0.5), t = t0 + base * fract(ign(gl_FragCoord.xy) + uFrame * 0.618034);
-  vec3 L = vec3(0.0); float T = 1.0, ds = 0.0, ws = 0.0;
-  for (int i = 0; i < STEPS; i++) {
-    if (t > t1 || T < 0.015) break;
-    vec3 p = uCam + rd * t, g = (p - uLo) / uCell; vec4 s = tri(uS, g); float st = base * (1.0 + t * 0.006);
-    if (s.w < 0.012) { t += st * 2.4; continue; } // 空处大步走
-    float n = detail(p, s.xyz), d = shape(s.w, n);
+  float t0 = max(0.0, max(mn.x, max(mn.y, mn.z))), te = min(mx.x, min(mx.y, mx.z)), t1 = min(zs, te);
+  oD = vec4(t1, min(zs, te), 0.0, 1.0);
+  if (t1 <= t0) { oC = vec4(0.0, 0.0, 0.0, 1.0); return; }
+  float mu = dot(rd, uSun), ph = 0.72 + 0.28 * mix(hg(mu, 0.55), hg(mu, -0.2), 0.45), jit = fract(ign(gl_FragCoord.xy) + uFrame * 0.618034);
+  vec3 L = vec3(0.0), gd = rd / uCell, go = (uCam - uLo) / uCell, up = step(vec3(0.0), gd) * 4.0; float T = 1.0, ds = 0.0, ws = 0.0, t = t0 + 1e-3, base = 0.0, near = 0.0, nup = 0.0, k = 0.0; bool gap = true;
+  for (int i = 0; i < STEPS + 26; i++) {
+    if (t > t1 || T < 0.03 || k >= float(STEPS)) break;
+    vec3 g = go + gd * t, q = clamp(floor(g * 0.25), vec3(0.0), N * 0.25 - 1.0);
+    if (texelFetch(uO, ivec2(int(q.y) * int(NX) / 4 + int(q.x), int(q.z)), 0).r < 0.012) { // 空块：一步走到块外
+      vec3 e = (q * 4.0 + up - g) / gd; t += max(min(e.x, min(e.y, e.z)), 0.0) + 0.02; gap = true; continue; }
+    if (base == 0.0) base = max(uCell.x * (FINE == 1 ? 0.55 : 0.85), (t1 - t) / float(STEPS) * 0.5);
+    if (gap) { t += base * jit; gap = false; g = go + gd * t; }
+    // 步长由近到远放大；前面已经够浓，后面走得更粗
+    float st = base * (1.0 + 2.0 * k / float(STEPS)) * (1.6 - 0.6 * T); k += 1.0;
+    vec4 s = tri(uS, g);
+    if (s.w < 0.012) { t += st * 1.6; continue; }
+    vec3 p = uCam + rd * t; float n = detail(p, s.xyz), d = shape(s.w, n);
     if (d > 0.004) {
       vec4 l = tri(uL, g);
       // 往太阳方向再探一小步：团块朝阳面亮、背阳面暗，轮廓才立得起来
-      vec3 o = uSun * uGrain * 1.7; float dl = tri(uS, g + o / uCell).w;
-      #if FINE == 1
-      float near = shape(dl, detail(p + o, s.xyz)), nup = shape(tri(uS, g + vec3(0.0, uGrain * 1.5, 0.0) / uCell).w, n);
-      #else
-      float near = shape(dl, rough(p + o)), nup = near;
-      #endif
+      if (T > 0.22) {
+        vec3 o = uSun * uGrain * 1.7; float dl = tri(uS, g + o / uCell).w;
+        #if FINE == 1
+        near = shape(dl, T > 0.6 ? detail(p + o, s.xyz) : rough(p + o)); nup = shape(tri(uS, g + vec3(0.0, uGrain * 1.5, 0.0) / uCell).w, n);
+        #else
+        near = shape(dl, rough(p + o)); nup = near;
+        #endif
+      }
       float sh = l.r * exp(-near * uK * uGrain * 3.4), sg = d * uK, tr = exp(-sg * st);
       vec3 S = uSunC * ph * (sh + 0.26 * pow(l.r, 0.4) * exp(-near * uK)) + uAmb * (0.22 + 0.78 * l.g) * (0.55 + 0.45 * exp(-nup * uK * 3.0)) * (0.86 + 0.09 * clamp(n, -2.0, 1.6));
       S *= uTint;
@@ -161,11 +188,39 @@ void main(){
     }
     t += st;
   }
-  if (ws > 0.0) { float f = 1.0 - exp(-(ds / ws) * uFogK); L = mix(L, uFogC * (1.0 - T), f); }
+  if (ws > 0.0) { float f = 1.0 - exp(-(ds / ws) * uFogK); L = mix(L, uFogC * (1.0 - T), f); oD.x = mix(t1, ds / ws, clamp(ws * 8.0, 0.0, 1.0)); }
   // 太阳被尘云挡住，地面和墙上落下它的影子
   vec3 q = (uCam + rd * zs - uLo) / uCell; if (all(greaterThan(q, vec3(0.0))) && all(lessThan(q, N))) T *= mix(0.42, 1.0, tri(uL, q).r);
-  gl_FragColor = vec4(L, T);
+  oC = vec4(L, T);
 }`;
+
+/**
+ * 合成到半分辨率：本帧的稀疏样本按距离与深度加权，再和重投影过来的上一帧混合。
+ * 历史按邻域的均值与方差收紧（Salvi 的方差裁剪），尘跑得快也不拖影。
+ */
+const RESOLVE = /* glsl */ `${HEAD}${GRID_GLSL}
+uniform sampler2D uC, uD, uH, uZ; uniform mat4 uInv, uPrev; uniform vec3 uCam, uFwd; uniform vec2 uLow, uJit; uniform float uFresh, uKeep;
+void main(){
+  vec4 h = uInv * vec4(vUv * 2.0 - 1.0, 1.0, 1.0); vec3 rd = normalize(h.xyz / h.w - uCam);
+  vec3 hi = uLo + N * uCell, i0 = (uLo - uCam) / rd, i1 = (hi - uCam) / rd, mn = min(i0, i1), mx = max(i0, i1); float te = min(mx.x, min(mx.y, mx.z));
+  if (te <= max(0.0, max(mn.x, max(mn.y, mn.z)))) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+  float ze = min(texelFetch(uZ, ivec2(gl_FragCoord.xy), 0).r / max(0.05, dot(rd, uFwd)), te);
+  vec2 x = vUv * uLow - 0.5 - uJit; ivec2 b = ivec2(floor(x + 0.5)), top = ivec2(uLow) - 1; vec4 s = vec4(0.0), m1 = s, m2 = s; float w = 0.0, wm = 0.0, far = 0.0, conf = 0.0;
+  for (int i = 0; i < 9; i++) {
+    ivec2 q = clamp(b + ivec2(i % 3 - 1, i / 3 - 1), ivec2(0), top); vec4 c = texelFetch(uC, q, 0); vec2 d = texelFetch(uD, q, 0).rg, e = vec2(q) - x;
+    float g = exp(-dot(e, e) * 1.1), a = 1.0 / (1.0 + 60.0 * abs(d.y - ze) / max(ze, 0.5)), k = g * a + 1e-5, v = a + 1e-3;
+    s += c * k; far += d.x * k; w += k; m1 += c * v; m2 += c * c * v; wm += v; conf = max(conf, g * a);
+  }
+  s /= w; far /= w; m1 /= wm; vec4 sd = sqrt(max(m2 / wm - m1 * m1, vec4(0.0))) * 1.4 + 0.004;
+  vec4 o = uPrev * vec4(uCam + rd * far, 1.0); vec2 u = o.xy / o.w * 0.5 + 0.5;
+  if (uFresh < 0.5 && o.w > 0.0 && u.x > 0.0 && u.y > 0.0 && u.x < 1.0 && u.y < 1.0) {
+    vec4 q = textureLod(uH, u, 0.0); if (q.a >= 0.0 && q.r >= 0.0) { s = mix(clamp(q, m1 - sd, m1 + sd), s, 1.0 - pow(1.0 - mix(0.05, 0.2, conf), uKeep)); }
+  }
+  gl_FragColor = s;
+}`;
+
+/** 低差异序列，用来错开每帧的采样位置 */
+const halton = (i: number, b: number): number => { let f = 1, r = 0; for (; i > 0; i = Math.floor(i / b)) { f /= b; r += f * (i % b); } return r; };
 
 type Splat = { p: V3; r: number; v: V3; d: number; push: number; w: number; left: number; life: number };
 const TINT: Record<string, [number, number, number]> = { brick: [0.60, 0.40, 0.31], concrete: [0.60, 0.585, 0.56], steel: [0.44, 0.42, 0.40], wood: [0.56, 0.46, 0.34], tile: [0.55, 0.38, 0.32], panel: [0.64, 0.60, 0.53], ground: [0.55, 0.46, 0.35], glass: [0.6, 0.6, 0.6] };
@@ -175,7 +230,7 @@ export class DustSim {
   private pr: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private light: THREE.WebGLRenderTarget;
   private quad = new FullScreenQuad();
-  private m: Record<'advect' | 'diverge' | 'jacobi' | 'project' | 'light' | 'march', THREE.ShaderMaterial>;
+  private m: Record<'advect' | 'diverge' | 'jacobi' | 'project' | 'light' | 'occupy' | 'march' | 'resolve', THREE.ShaderMaterial>;
   private queue: Splat[] = [];
   private time = 0;
   private frame = 0;
@@ -183,9 +238,23 @@ export class DustSim {
   private left = 0;
   private quiet = 0;
   private tint = new THREE.Vector3(0.6, 0.57, 0.53);
-  private dirty = true;
+  /** 流体分两帧算：0 = 等下一步，1 = 前一半已算好 */
+  private stage = 0;
+  private owed = 0;
+  private stepAt = 0;
+  private side = 1;
+  private occ: THREE.WebGLRenderTarget;
+  // 屏幕侧：低分辨率步进结果与半分辨率历史
+  private low: THREE.WebGLRenderTarget | null = null;
+  private hist: THREE.WebGLRenderTarget[] = [];
+  private fresh = true;
+  private views = 0;
+  private prev = new THREE.Matrix4();
+  /** 步进分辨率的倍率（0.5–1），掉帧时先降它；只改视口，不重新分配显存 */
+  res = 1;
   readonly cell: THREE.Vector3;
   readonly iterations: number;
+  private budget: number;
 
   constructor(private r: THREE.WebGLRenderer, q: 'medium' | 'high', box: DustBox, solids: readonly Solid[], noise: THREE.Data3DTexture | THREE.Texture, sun: THREE.Vector3, sunC: THREE.Color, amb: THREE.Color) {
     const [NX, NY, NZ, TX] = GRID[q], TY = Math.ceil(NY / TX);
@@ -196,11 +265,13 @@ export class DustSim {
     this.s = [rt(), rt()];
     this.pr = [rt(THREE.NearestFilter), rt(THREE.NearestFilter)];
     this.light = rt();
+    this.occ = new THREE.WebGLRenderTarget((NX / 4) * (NY / 4), NZ / 4, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+    this.budget = q === 'high' ? 230_000 : 130_000;
     const f = (n: number): string => n.toFixed(1);
     const defines = { NX: f(NX), NY: f(NY), NZ: f(NZ), TX: f(TX), TY: f(TY) };
     const grid = { uLo: { value: lo }, uCell: { value: this.cell } };
     const sp = { uN: { value: 0 }, uSp: { value: Array.from({ length: MAX_SPLAT }, () => new THREE.Vector4()) }, uSv: { value: Array.from({ length: MAX_SPLAT }, () => new THREE.Vector4()) }, uPush: { value: new Float32Array(MAX_SPLAT) } };
-    const mk = (fs: string, u: Record<string, THREE.IUniform>, d: Record<string, unknown> = {}): THREE.ShaderMaterial => new THREE.ShaderMaterial({ vertexShader: VS, fragmentShader: fs, uniforms: { ...grid, ...u }, defines: { ...defines, ...d }, depthTest: false, depthWrite: false });
+    const mk = (fs: string, u: Record<string, THREE.IUniform>, d: Record<string, unknown> = {}, v3 = false): THREE.ShaderMaterial => new THREE.ShaderMaterial({ glslVersion: v3 ? THREE.GLSL3 : null, vertexShader: VS, fragmentShader: fs, uniforms: { ...grid, ...u }, defines: { ...defines, ...d }, depthTest: false, depthWrite: false });
     const uK = { value: 0.42 / this.cell.x ** 0.5 }, uNoise = { value: noise };
     this.m = {
       advect: mk(ADVECT, { ...sp, uS: { value: null }, uM: { value: null }, uNoise, uDt: { value: 0 }, uFade: { value: 0.05 }, uTime: { value: 0 } }),
@@ -208,8 +279,10 @@ export class DustSim {
       jacobi: mk(JACOBI, { uP: { value: null } }),
       project: mk(PROJECT, { uS: { value: null }, uP: { value: null } }),
       light: mk(LIGHT, { uS: { value: null }, uSun: { value: sun }, uK }),
-      march: mk(MARCH, { uS: { value: null }, uL: { value: this.light.texture }, uZ: { value: null }, uNoise, uInv: { value: new THREE.Matrix4() }, uCam: { value: new THREE.Vector3() }, uFwd: { value: new THREE.Vector3() }, uSun: { value: sun },
-        uSunC: { value: new THREE.Vector3(sunC.r, sunC.g, sunC.b).multiplyScalar(1.4 / Math.PI) }, uAmb: { value: new THREE.Vector3(amb.r, amb.g, amb.b) }, uTint: { value: this.tint }, uFogC: { value: new THREE.Vector3() }, uFogK: { value: 0 }, uK, uTime: { value: 0 }, uFrame: { value: 0 }, uGrain: { value: Math.max(0.75, this.cell.x) ** 0.8 } }, { STEPS: q === 'high' ? 110 : 56, FINE: q === 'high' ? 1 : 0 }),
+      occupy: mk(OCCUPY, { uS: { value: null } }),
+      resolve: mk(RESOLVE, { uC: { value: null }, uD: { value: null }, uH: { value: null }, uZ: { value: null }, uInv: { value: new THREE.Matrix4() }, uPrev: { value: this.prev }, uCam: { value: new THREE.Vector3() }, uFwd: { value: new THREE.Vector3() }, uLow: { value: new THREE.Vector2() }, uJit: { value: new THREE.Vector2() }, uFresh: { value: 1 }, uKeep: { value: 1 } }),
+      march: mk(MARCH, { uO: { value: this.occ.texture }, uLow: { value: new THREE.Vector2() }, uHalf: { value: new THREE.Vector2() }, uJit: { value: new THREE.Vector2() }, uS: { value: null }, uL: { value: this.light.texture }, uZ: { value: null }, uNoise, uInv: { value: new THREE.Matrix4() }, uCam: { value: new THREE.Vector3() }, uFwd: { value: new THREE.Vector3() }, uSun: { value: sun },
+        uSunC: { value: new THREE.Vector3(sunC.r, sunC.g, sunC.b).multiplyScalar(1.4 / Math.PI) }, uAmb: { value: new THREE.Vector3(amb.r, amb.g, amb.b) }, uTint: { value: this.tint }, uFogC: { value: new THREE.Vector3() }, uFogK: { value: 0 }, uK, uTime: { value: 0 }, uFrame: { value: 0 }, uGrain: { value: Math.max(0.75, this.cell.x) ** 0.8 } }, { STEPS: q === 'high' ? 56 : 30, FINE: q === 'high' ? 1 : 0 }, true),
     };
     this.solid(solids, lo, NX, NY, NZ, TX, TY);
     this.reset();
@@ -242,7 +315,7 @@ export class DustSim {
     copy.dispose();
     r.setClearColor(c, a);
     r.setRenderTarget(keep); r.autoClear = auto;
-    this.left = 0; this.queue.length = 0;
+    this.left = 0; this.queue.length = 0; this.stage = 0; this.owed = 0; this.fresh = true;
   }
   clear(): void { if (this.left > 0 || this.queue.length) this.reset(); }
 
@@ -271,7 +344,19 @@ export class DustSim {
 
   update(dt: number): void {
     if (dt <= 0 || !this.active) return;
-    dt = Math.min(dt, 1 / 24);
+    this.owed += dt;
+    if (this.stage === 1) { this.finish(); return; }
+    // 每秒最多三十来步；慢动作里照样每两帧走一小步，尘不会一顿一顿
+    const now = performance.now();
+    if (this.owed < 1 / 32 && now - this.stepAt < 1000 / 34) return;
+    this.stepAt = now;
+    this.begin(Math.min(this.owed, 1 / 20));
+    this.owed = 0;
+    if (dt > 1 / 38) this.finish(); // 帧率本来就低，不再拖到下一帧
+  }
+
+  /** 前一半：外力、平流、散度，压力迭代做一半 */
+  private begin(dt: number): void {
     this.time += dt; this.frame++;
     const n = Math.min(MAX_SPLAT, this.queue.length), A = this.m.advect.uniforms;
     if (this.queue.length > MAX_SPLAT) this.queue.sort((a, b) => b.w - a.w);
@@ -290,37 +375,88 @@ export class DustSim {
     this.quiet = add > 0 ? 0 : this.quiet + dt;
     // 起初散得慢，停下来以后逐渐落定，好让人看清现场
     const fade = 0.035 + 0.16 * THREE.MathUtils.smoothstep(this.quiet, 9, 26);
+    if (this.left <= 0.02 && add > 0) this.fresh = true;
     this.left = (this.left + add) * Math.exp(-dt * fade);
     if (this.left < 25 && this.quiet > 6) this.left *= Math.exp(-dt * 2);
-    const r = this.r, keep = r.getRenderTarget(), auto = r.autoClear;
-    r.autoClear = false;
-    A.uDt.value = dt; A.uFade.value = fade; A.uTime.value = this.time; A.uS.value = this.s[0].texture; A.uM.value = this.pr[0].texture;
-    this.pass(this.m.advect, this.s[1]);
-    const D = this.m.diverge.uniforms;
-    D.uS.value = this.s[1].texture; D.uM.value = this.pr[0].texture;
-    this.pass(this.m.diverge, this.pr[1]);
-    let a = 1;
-    for (let i = 0; i < this.iterations; i++) { this.m.jacobi.uniforms.uP.value = this.pr[a].texture; this.pass(this.m.jacobi, this.pr[1 - a]); a = 1 - a; }
-    this.m.project.uniforms.uS.value = this.s[1].texture; this.m.project.uniforms.uP.value = this.pr[a].texture;
-    this.pass(this.m.project, this.s[0]);
-    if (a === 1) this.pr.reverse();
-    if (this.frame % 2 === 0 || this.dirty) { this.m.light.uniforms.uS.value = this.s[0].texture; this.pass(this.m.light, this.light); this.dirty = false; }
-    r.setRenderTarget(keep); r.autoClear = auto;
+    this.guard(() => {
+      A.uDt.value = dt; A.uFade.value = fade; A.uTime.value = this.time; A.uS.value = this.s[0].texture; A.uM.value = this.pr[0].texture;
+      this.pass(this.m.advect, this.s[1]);
+      const D = this.m.diverge.uniforms;
+      D.uS.value = this.s[1].texture; D.uM.value = this.pr[0].texture;
+      this.pass(this.m.diverge, this.pr[1]);
+      this.side = 1;
+      this.relax(this.iterations >> 1);
+    });
+    this.stage = 1;
   }
 
-  /** 步进到 to（半分辨率）；depth 为同尺寸的线性视深 */
-  render(to: THREE.WebGLRenderTarget, depth: THREE.Texture, cam: THREE.PerspectiveCamera, fogC: THREE.Color, fogK: number): void {
-    const U = this.m.march.uniforms;
-    U.uS.value = this.s[0].texture; U.uZ.value = depth; U.uTime.value = this.time; U.uFrame.value = this.frame % 8;
-    (U.uInv.value as THREE.Matrix4).multiplyMatrices(cam.matrixWorld, cam.projectionMatrixInverse);
-    (U.uCam.value as THREE.Vector3).setFromMatrixPosition(cam.matrixWorld);
-    cam.getWorldDirection(U.uFwd.value as THREE.Vector3);
-    (U.uFogC.value as THREE.Vector3).set(fogC.r, fogC.g, fogC.b); U.uFogK.value = fogK;
-    this.pass(this.m.march, to);
+  /** 后一半：剩下的压力迭代、投影、受光与占位图。画面在此之前一直用上一步的完整结果 */
+  private finish(): void {
+    this.guard(() => {
+      this.relax(this.iterations - (this.iterations >> 1));
+      const P = this.m.project.uniforms;
+      P.uS.value = this.s[1].texture; P.uP.value = this.pr[this.side].texture;
+      this.pass(this.m.project, this.s[0]);
+      if (this.side === 1) this.pr.reverse();
+      this.m.light.uniforms.uS.value = this.m.occupy.uniforms.uS.value = this.s[0].texture;
+      this.pass(this.m.light, this.light);
+      this.pass(this.m.occupy, this.occ);
+    });
+    this.stage = 0;
   }
+  private relax(n: number): void { for (let i = 0; i < n; i++) { this.m.jacobi.uniforms.uP.value = this.pr[this.side].texture; this.pass(this.m.jacobi, this.pr[1 - this.side]); this.side = 1 - this.side; } }
+  private guard(f: () => void): void { const r = this.r, keep = r.getRenderTarget(), auto = r.autoClear; r.autoClear = false; f(); r.setRenderTarget(keep); r.autoClear = auto; }
+
+  /** 低分辨率步进，再与历史合成；返回与 depth 同尺寸的画面（rgb 亮度，a 透过率）。depth 为线性视深 */
+  render(depth: THREE.WebGLRenderTarget, cam: THREE.PerspectiveCamera, fogC: THREE.Color, fogK: number, dt: number): THREE.Texture {
+    const W = depth.width, H = depth.height, k = Math.min(0.5, Math.sqrt(this.budget / (W * H)));
+    if (!this.low || this.hist[0].width !== W || this.hist[0].height !== H) this.alloc(W, H, k);
+    const low = this.low!, w = Math.max(8, Math.round(low.width * this.res)), h = Math.max(8, Math.round(low.height * this.res)), i = this.views++ % 16 + 1;
+    low.viewport.set(0, 0, w, h);
+    const M = this.m.march.uniforms, S = this.m.resolve.uniforms;
+    M.uS.value = this.s[0].texture; M.uZ.value = S.uZ.value = depth.texture; M.uTime.value = this.time + this.owed; M.uFrame.value = this.views % 16;
+    (M.uInv.value as THREE.Matrix4).multiplyMatrices(cam.matrixWorld, cam.projectionMatrixInverse); (S.uInv.value as THREE.Matrix4).copy(M.uInv.value as THREE.Matrix4);
+    for (const u of [M, S]) { (u.uCam.value as THREE.Vector3).setFromMatrixPosition(cam.matrixWorld); cam.getWorldDirection(u.uFwd.value as THREE.Vector3); (u.uLow.value as THREE.Vector2).set(w, h); (u.uJit.value as THREE.Vector2).set(halton(i, 2) - 0.5, halton(i, 3) - 0.5); }
+    (M.uHalf.value as THREE.Vector2).set(W, H);
+    (M.uFogC.value as THREE.Vector3).set(fogC.r, fogC.g, fogC.b); M.uFogK.value = fogK;
+    this.pass(this.m.march, low);
+    S.uC.value = low.textures[0]; S.uD.value = low.textures[1]; S.uH.value = this.hist[0].texture; S.uFresh.value = this.fresh ? 1 : 0; S.uKeep.value = THREE.MathUtils.clamp(dt * 60, 0.5, 4);
+    this.pass(this.m.resolve, this.hist[1]);
+    this.hist.reverse(); this.fresh = false;
+    this.prev.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    return this.hist[0].texture;
+  }
+  private alloc(W: number, H: number, k: number): void {
+    this.low?.dispose(); for (const t of this.hist) t.dispose();
+    const o = { type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: false } as const;
+    this.low = new THREE.WebGLRenderTarget(Math.max(8, Math.round(W * k)), Math.max(8, Math.round(H * k)), { ...o, count: 2, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+    this.hist = [0, 1].map(() => new THREE.WebGLRenderTarget(W, H, { ...o, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }));
+    this.fresh = true;
+  }
+
+  /** 后台编译着色器，编好后空跑一遍，让驱动把真正用到的变体也备好；第一炮就不会卡住 */
+  async warm(depth: () => THREE.WebGLRenderTarget | null, cam: THREE.PerspectiveCamera): Promise<void> {
+    const r = this.r, sc = new THREE.Scene(), geo = new THREE.PlaneGeometry(), keep = r.getRenderTarget();
+    for (const m of Object.values(this.m)) sc.add(new THREE.Mesh(geo, m));
+    r.setRenderTarget(this.light);
+    const done = r.compileAsync(sc, cam);
+    r.setRenderTarget(keep);
+    await done;
+    geo.dispose();
+    const z = depth();
+    if (this.gone || this.active || !z) return;
+    this.m.advect.uniforms.uN.value = 0;
+    this.stage = 1; this.guard(() => { this.pass(this.m.advect, this.s[1]); this.pass(this.m.diverge, this.pr[1]); });
+    this.side = 1; this.finish();
+    this.guard(() => { this.render(z, cam, new THREE.Color(), 0, 1 / 60); });
+    this.reset();
+  }
+  private gone = false;
 
   dispose(): void {
-    for (const t of [...this.s, ...this.pr, this.light]) t.dispose();
+    this.gone = true;
+    for (const t of [...this.s, ...this.pr, this.light, this.occ, ...this.hist]) t.dispose();
+    this.low?.dispose();
     this.mask.dispose();
     for (const m of Object.values(this.m)) m.dispose();
     this.quad.dispose();

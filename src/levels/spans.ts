@@ -92,7 +92,7 @@ export function tvTower(): Built {
   block(bp, { x: -26, z: 5, w: 12, d: 16, floors: 4, h: 3.2, mat: 'panel', tint: 0xcfd3d0, group: 'studio' });
   block(bp, { x: -6, z: -28, w: 18, d: 8, floors: 4, h: 3, mat: 'brick', tint: 0xc08e6c, group: 'homes' });
   const key = S[0].filter((_, i) => Math.cos((TAU * (i + 0.5)) / N) > -0.15);
-  return { bp, key, minor: glass.slice(0, 4), targets: { 'shaft-foot': 0.24, 'shaft-seam': 0.12, 'shaft-hoop': 0.12, podfoot: 0.25, pod: 0.3, glass: 0.2, mast: 0.25 } };
+  return { bp, key, minor: glass.slice(0, 4), targets: { 'shaft-foot': 0.18, 'shaft-seam': 0.06, 'shaft-hoop': 0.06, podfoot: 0.25, pod: 0.3, glass: 0.2, mast: 0.25 } };
 }
 
 /** 斜拉桥：一座门形索塔，两侧各四对拉索吊着桥面 */

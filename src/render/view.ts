@@ -200,6 +200,7 @@ export class View {
     this.pieces.refreshData();
     this.scene.traverse((o) => this.unlit(o));
     this.resize();
+    this.post?.warm(this.scene, this.cam, this.dust);
   }
 
   /** 高动态范围画面里，不受光的标线要按曝光折算亮度 */
@@ -680,7 +681,7 @@ export class View {
     if (this.frames % 4 === 0) this.pieces.refreshData();
     if (this.pieces.moved && this.frames % SHADOW_EVERY[this.quality] === 0) { this.renderer.shadowMap.needsUpdate = true; this.pieces.moved = false; }
     if (this.sky.update(dt)) this.scene.environment = this.sky.env;
-    this.post?.pace(dt);
+    this.post?.pace(dt, this.dust);
     if (this.post) this.post.render(this.scene, this.cam, this.dust, dt); else this.renderer.render(this.scene, this.cam);
   }
 

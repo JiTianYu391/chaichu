@@ -29,7 +29,7 @@ export const rankTitle = (rank: number): string => TITLES.filter(([n]) => rank >
 
 // ───────────── 建筑 ─────────────
 
-interface Made { built: Built; tag: string; name: string; theme: Theme; topple?: boolean; homes?: boolean; min: number; /** 正常打法大约要多少耗材 */ cost: number; tip: string }
+interface Made { built: Built; tag: string; name: string; theme: Theme; topple?: boolean; /** 自己会往北倒：邻楼不放北边 */ north?: boolean; homes?: boolean; min: number; /** 正常打法大约要多少耗材 */ cost: number; tip: string }
 interface Kind { weight: number; from: number; make(r: Rng, big: number): Made }
 
 const pick = <T>(r: Rng, a: readonly T[]): T => a[Math.floor(r.next() * a.length)];
@@ -100,7 +100,7 @@ const KINDS: Kind[] = [
   { weight: 2.2, from: 0, make: (r, big) => { const k = int(r, 13, 16 + Math.round(big * 3)), s = r.range(1.2, 1.5 + big * 0.2); return { built: bare(() => chimney(k, s)), tag: '烟囱', name: '老烟囱', theme: 'works', topple: true, min: 0.82, cost: 1300, tip: '朝空地那半圈底砖全掏掉，剩下的半圈会替你使劲。' }; } },
   { weight: 1, from: 0, make: (r) => ({ built: scaled(waterTower, r.range(0.94, 1.08)), tag: '水塔', name: '旧水塔', theme: 'works', topple: true, min: 0.82, cost: 900, tip: '朝空地那侧的三条腿，两边先断，正面最后断。' }) },
   { weight: 1.2, from: 0, make: (r, big) => ({ built: scaled(tankFarm, r.range(0.75, 0.9 + big * 0.15)), tag: '储油罐', name: '退役油库', theme: 'plant', min: 0.78, cost: 1800, tip: '罐壁薄得像易拉罐，最下面一圈豁开几块就会自己瘪下去。' }) },
-  { weight: 1, from: 2, make: (r, big) => ({ built: scaled(silos, r.range(0.75, 0.95 + big * 0.12)), tag: '筒仓', name: '旧粮库', theme: 'ruin', min: 0.8, cost: 6200, tip: '筒仓底圈要成片地断，只掏一个洞它不理你。' }) },
+  { weight: 1, from: 2, make: (r, big) => ({ built: scaled(silos, r.range(0.75, 0.95 + big * 0.12)), tag: '筒仓', name: '旧粮库', theme: 'ruin', north: true, min: 0.75, cost: 6200, tip: '筒仓站在一圈支墩上，整排往北歪。把北边的墩子断掉，它自己会往北倒。' }) },
   { weight: 1, from: 3, make: (r, big) => ({ built: scaled(coolingTower, r.range(0.66, 0.85 + big * 0.2)), tag: '冷却塔', name: '停机冷却塔', theme: 'plant', min: 0.84, cost: 5200, tip: '壳子薄，全靠底下一圈人字柱。断掉大半圈，它会拧着坐下来。' }) },
   { weight: 1, from: 3, make: (r, big) => ({ built: scaled(windTurbine, r.range(0.8, 1 + big * 0.12)), tag: '风力机', name: '到寿风机', theme: 'valley', topple: true, min: 0.78, cost: 1200, tip: '塔筒底节朝空地开口，开过半圈它自己会倒。' }) },
   { weight: 1, from: 4, make: (r, big) => ({ built: scaled(viaduct, r.range(0.8, 0.98 + big * 0.1)), tag: '高架桥', name: '废弃匝道桥', theme: 'city', min: 0.78, cost: 4800, tip: '桥墩一起断，桥面才会整条落下来。留一个墩，就得再跑一趟。' }) },
@@ -171,10 +171,11 @@ function generate(id: string, rank: number, grade: number, seed: number): LevelD
   const near: { x: number; z: number; w: number; d: number; floors: number; h: number; mat: 'brick' | 'panel'; tint: number }[] = [];
   const put = (side: 'w' | 'e' | 'n' | 's'): void => {
     const w = round(r.range(8, 13), 0.5), d = round(r.range(7, 11), 0.5), along = side === 'w' || side === 'e';
-    const out = along ? ex + gap + w / 2 : Math.max(ez + gap, zone ? zone.hz + 1.5 : 0) + d / 2, off = r.range(-0.25, 0.25) * (along ? ez : ex);
+    const out = along ? ex + gap + w / 2 : Math.max(ez + gap, zone ? zone.hz + 1.5 : 0) + d / 2, off = along && M.north ? r.range(0.5, 1) * ez : r.range(-0.25, 0.25) * (along ? ez : ex);
     near.push({ x: round(side === 'w' ? -out : side === 'e' ? out : zone ? -Math.abs(off) : off, 0.5), z: round(side === 'n' ? -out : side === 's' ? out : off, 0.5), w, d, floors: int(r, 1, H > 30 ? 4 : 2 + Math.round(hard)), h: 3.1, mat: r.next() < 0.6 ? 'brick' : 'panel', tint: pick(r, [0xc98f6d, 0xb9c7d2, 0xd2a27f, 0xdfe3e0, 0xb98a68, 0xcfa98a]) });
   };
-  if (M.topple) { put('w'); if (r.next() < 0.5 + hard * 0.5) put('n'); if (r.next() < 0.2 + hard * 0.5) put('s'); } else { put(r.next() < 0.5 ? 'w' : 'e'); if (r.next() < 0.35 + hard * 0.6) put(near[0].x < 0 ? 'e' : 'w'); if (hard > 0.4 && r.next() < 0.5) put('n'); }
+  if (M.north) { put('s'); if (r.next() < 0.3 + hard * 0.5) put('w'); if (r.next() < hard * 0.5) put('e'); }
+  else if (M.topple) { put('w'); if (r.next() < 0.5 + hard * 0.5) put('n'); if (r.next() < 0.2 + hard * 0.5) put('s'); } else { put(r.next() < 0.5 ? 'w' : 'e'); if (r.next() < 0.35 + hard * 0.6) put(near[0].x < 0 ? 'e' : 'w'); if (hard > 0.4 && r.next() < 0.5) put('n'); }
 
   const reachX = Math.max(ex + 11, ...near.map((n) => Math.abs(n.x) + n.w / 2 - 3.5)), reachZ = Math.max(ez + 12, ...near.map((n) => Math.abs(n.z) + n.d / 2 - (n.z < 0 ? 0 : -5)));
   const R = Math.ceil(Math.max(17, reachX, reachZ, zone ? zone.hz + 10 : 0, 17 + H * 0.16));

@@ -388,9 +388,11 @@ export class Play implements HudHost, InputHost {
       mv.x = mv.z = 0; mv.jump = false;
     }
     this.acc += dt * this.scale;
+    // 每帧至少走一步；补算的步数受时间预算限制，不然倒塌最忙的时候一帧补四步，越补越慢
+    const t0 = performance.now();
     let n = 0;
-    while (this.acc >= DT && n < 4) { this.tick(mv); this.acc -= DT; n++; }
-    if (n === 4) this.acc = Math.min(this.acc, DT); // 机器太慢时放慢时间，不追帧
+    while (this.acc >= DT && n < 4 && (n === 0 || performance.now() - t0 < 9)) { this.tick(mv); this.acc -= DT; n++; }
+    this.acc = Math.min(this.acc, DT); // 机器太慢时放慢时间，不追帧
 
     if (this.using && this.cur === 'hammer' && !s.driving) this.swingHammer();
     if (this.using && this.cur === 'spray') {

@@ -335,10 +335,10 @@ export function buildScenery(level: LevelDef, u: PieceUniforms): { group: THREE.
     for (let i = 0; i < a.count; i++) {
       const x = a.getX(i), y = a.getY(i), z = a.getZ(i), wx = o.x + x * o.rx, wz = o.z + z * o.rz, r2 = Math.hypot(x, z);
       const n = Math.sin(wx * 0.42 + 1) * Math.sin(wz * 0.37) * 0.09 + Math.sin(wx * 1.3) * Math.sin(wz * 1.1 + 2) * 0.03;
-      a.setXYZ(i, wx, y <= 0.001 ? -0.3 : (moundProfile(r2) + n * (1 - r2) * (o.rubble ? 1.6 : 1)) * o.h, wz);
+      a.setXYZ(i, wx, y <= 0.001 ? -0.3 : (moundProfile(r2, o.grain) + n * (1 - r2) * (o.rubble ? 1.6 : o.grain ? 0.5 : 1)) * o.h, wz);
     }
     g.computeVertexNormals();
-    const m = new THREE.Mesh(g, o.rubble ? propMat(0x8b857a, { tex: 'rubble', scale: 0.5, rough: 1, keep: 0.6 }) : propMat(0x7f8a55, { tex: 'grass', scale: 0.35, rough: 1, keep: 0.5 }));
+    const m = new THREE.Mesh(g, o.rubble ? propMat(0x8b857a, { tex: 'rubble', scale: 0.5, rough: 1, keep: 0.6 }) : o.grain ? propMat(0xb8935a, { tex: 'dirt', scale: 1.4, rough: 1, keep: 0.12 }) : propMat(0x7f8a55, { tex: 'grass', scale: 0.35, rough: 1, keep: 0.5 }));
     m.castShadow = m.receiveShadow = true;
     group.add(m);
     if (o.rubble) group.add(rubbleOn(o, new Rng(Math.round(o.x * 7 + o.rz * 31)), low));

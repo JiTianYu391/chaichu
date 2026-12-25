@@ -11,6 +11,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "kernel": "node scripts/kernel.mjs",
     "e2e": "node e2e/career.cjs"
   },
   "dependencies": {

@@ -1,4 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat';
+import { initKernel } from '../src/sim/kernel';
 import type { Built } from '../src/levels/buildings';
 import * as B from '../src/levels/buildings';
 import * as I from '../src/levels/industry';
@@ -9,7 +10,7 @@ import * as S from '../src/levels/spans';
 import { Simulation } from '../src/sim/simulation';
 
 let ready: Promise<void> | null = null;
-export const initPhysics = (): Promise<void> => (ready ??= RAPIER.init());
+export const initPhysics = (): Promise<void> => (ready ??= Promise.all([RAPIER.init(), initKernel()]).then(() => undefined));
 
 export const BUILDINGS: Record<string, () => Built> = {
   小砖房: B.brickHouse, 车库: B.garage, 办公楼: B.office, 水塔: B.waterTower, 烟囱: B.chimney, 高层楼: B.tower,

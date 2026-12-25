@@ -25,6 +25,8 @@ export interface MemberDef {
   skin?: string;
   /** 圆筒的一段：半径、母线斜率（dr/dy）、沿弧长的起始位置；画面按真实弧面绘制，受力与碰撞仍按平板 */
   arc?: { r: number; slope: number; u: number };
+  /** 炸裂的边：1 顶、2 底、4 左、8 右（筒壁看切向，平墙看长边）；只影响画面 */
+  cut?: number;
   /** 实心率：格构件外包尺寸很大、里面是空的，重量按这个比例折算 */
   fill?: number;
   /** 碰撞盒顶部缩短量：柱头与楼板体积重叠的部分不参与碰撞 */
@@ -60,6 +62,7 @@ export interface BoxOpts {
   skin?: string;
   arc?: { r: number; slope: number; u: number };
   fill?: number;
+  cut?: number;
 }
 
 /** 断成几截后仍按桁架画的样式 */
@@ -74,7 +77,7 @@ export function supportHalf(m: MemberDef, n: V3): number {
 }
 
 /** 外挂件种类，外形见 render/decor.ts；只影响画面 */
-export type DecorKind = 'pad' | 'climb' | 'beacon' | 'cabglass' | 'winch' | 'ebox' | 'trolley' | 'sill' | 'cage' | 'ac' | 'awning' | 'pipe' | 'coping' | 'tank' | 'solar' | 'dish' | 'vent' | 'mullion' | 'balcony' | 'sign' | 'light' | 'cable' | 'door' | 'ladder' | 'rail' | 'duct' | 'flange' | 'frame' | 'laundry';
+export type DecorKind = 'rebar' | 'dangle' | 'louver' | 'gate' | 'cyclone' | 'spout' | 'hopper' | 'mark0' | 'mark1' | 'mark2' | 'pad' | 'climb' | 'beacon' | 'cabglass' | 'winch' | 'ebox' | 'trolley' | 'sill' | 'cage' | 'ac' | 'awning' | 'pipe' | 'coping' | 'tank' | 'solar' | 'dish' | 'vent' | 'mullion' | 'balcony' | 'sign' | 'light' | 'cable' | 'door' | 'ladder' | 'rail' | 'duct' | 'flange' | 'frame' | 'laundry';
 /** 挂在某个构件上的装饰件，位置为世界坐标；member 为 -1 时固定在地上 */
 export interface DecorDef { kind: DecorKind; member: number; x: number; y: number; z: number; rx?: number; ry?: number; rz?: number; sx?: number; sy?: number; sz?: number; tint?: number }
 
@@ -97,6 +100,7 @@ export class Blueprint {
       skin: o.skin,
       arc: o.arc,
       ...(o.fill !== undefined ? { fill: o.fill } : {}),
+      ...(o.cut ? { cut: o.cut } : {}),
     });
     return this.members.length - 1;
   }

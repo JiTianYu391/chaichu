@@ -20,16 +20,20 @@ export function burntWorks(): Built {
     const x = (xs[i] + xs[i + 1]) / 2, a = Math.atan2(ridge - H, Z), hole = i === 3 || (i === 2 && s > 0);
     for (const t of [0.22, 0.72]) { const z = s * Z * (1 - t), y = H + (ridge - H) * t + 0.3, id = bp.box('beam', 'steel', x, y, z, xs[1] - xs[0] - 0.02, 0.18, 0.12, { tint: S }); for (const k of [i, i + 1]) bp.connect(frames[k].r[s < 0 ? 0 : 1], id, v3(xs[k] + (k === i ? 0.1 : -0.1), y - 0.1, z), v3(0, 1, 0), 0.16, 0.14, { cls: 'main:purlin' });
       if (hole && t > 0.5) continue;
-      if (t < 0.5) { const p = bp.box('roof', 'steel', x, H + (ridge - H) * 0.45 + 0.44, s * Z * 0.55, xs[1] - xs[0] - 0.05, 0.08, Z * (hole ? 0.5 : 0.98), { q: { x: Math.sin((s * a) / 2), y: 0, z: 0, w: Math.cos(a / 2) }, skin: 'burnt', tint: 0x6d5c50 }); bp.connect(id, p, v3(x, y + 0.09, z), v3(0, 1, 0), 4, 0.12, { t1: v3(1, 0, 0), cls: 'main:cover' }); panels.push(p); } else bp.connect(id, panels[panels.length - 1], v3(x, y + 0.09, z), v3(0, 1, 0), 4, 0.12, { t1: v3(1, 0, 0), cls: 'main:cover' }); }
+      if (t < 0.5) { const p = bp.box('roof', 'steel', x, H + (ridge - H) * 0.45 + 0.44, s * Z * 0.55, xs[1] - xs[0] - 0.05, 0.08, Z * (hole ? 0.5 : 0.98), { q: { x: Math.sin((s * a) / 2), y: 0, z: 0, w: Math.cos(a / 2) }, skin: 'char', tint: 0x6d5c50 }); bp.connect(id, p, v3(x, y + 0.09, z), v3(0, 1, 0), 4, 0.12, { t1: v3(1, 0, 0), cls: 'main:cover' }); panels.push(p); } else bp.connect(id, panels[panels.length - 1], v3(x, y + 0.09, z), v3(0, 1, 0), 4, 0.12, { t1: v3(1, 0, 0), cls: 'main:cover' }); }
     if (i === 3 && s > 0) continue; // 大门塌了
     const w = bp.box('infill', 'brick', x, 1.7, s * Z, xs[1] - xs[0] - 0.5, 3.4, 0.24, { skin: 'burnt', tint: 0xa06a50 }); bp.connect(w, -1, v3(x, 0, s * Z), v3(0, -1, 0), 4.4, 0.24, { t1: v3(1, 0, 0), k: 0.05, cls: 'main:infill-ground' }); panels.push(w);
+    // 砖墙以上到檐口是压型钢板，靠近火场的烧锈、掉了几块
+    if (i === 3 || (i * 2 + (s > 0 ? 1 : 0)) % 9 === 4) continue;
+    const c = bp.box('infill', 'steel', x, 4.5, s * (Z + 0.1), xs[1] - xs[0] - 0.04, 2.1, 0.06, { skin: i === 2 || i === 4 ? 'char' : 'sheet', tint: 0x8d9a98, fill: 0.12 });
+    for (const [k, u] of [[i, -1], [i + 1, 1]]) bp.connect(frames[k].c[s < 0 ? 0 : 1], c, v3(xs[k] - u * 0.12, 4.5, s * (Z + 0.08)), v3(0, 0, s), 0.2, 1.8, { t1: v3(1, 0, 0), k: 0.05, cls: 'main:clad' });
   }
   // 山墙与吊车梁
   for (const [i, x] of [[0, xs[0]], [7, xs[7]]]) for (const z of [-3.2, 3.2]) { const w = bp.box('infill', 'brick', x, 2.4, z, 0.24, 4.8, 5.6, { skin: 'burnt', tint: 0x9c6b53 }); bp.connect(w, -1, v3(x, 0, z), v3(0, -1, 0), 0.24, 5.2, { t1: v3(1, 0, 0), k: 0.05, cls: 'main:infill-ground' }); void i; }
   for (const s of [-1, 1]) for (let i = 0; i + 1 < xs.length; i++) { const x = (xs[i] + xs[i + 1]) / 2, z = s * (Z - 0.55), id = bp.box('beam', 'steel', x, 4.1, z, xs[1] - xs[0] - 0.02, 0.5, 0.3, { tint: S }); for (const k of [i, i + 1]) bp.connect(frames[k].c[s < 0 ? 0 : 1], id, v3(xs[k] + (k === i ? 0.1 : -0.1), 4.1, s * (Z - 0.3)), v3(0, 0, -s), 0.2, 0.4, { cls: 'main:crane' }); }
   grow(bp, 1.8);
   block(bp, { x: 0, z: -25, w: 26, d: 9, floors: 2, h: 3.6, mat: 'brick', tint: 0xb8805f, group: 'ware' });
-  return { bp, key, minor: [panels[0]], wear, targets: { foot: 0.38, knee: 0.4, ridge: 0.35, purlin: 0.35, cover: 0.3, crane: 0.3 } };
+  return { bp, key, minor: [panels[0]], wear, targets: { foot: 0.38, knee: 0.4, ridge: 0.35, purlin: 0.35, cover: 0.3, crane: 0.3, clad: 0.3 } };
 }
 
 /** 震后危楼：八层住宅，底层已经错动，断了几根柱，整栋向东歪 */

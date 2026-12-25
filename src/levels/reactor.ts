@@ -1,7 +1,7 @@
 import { Rng, type V3, qAxis, v3 } from '../core/math';
 import { Blueprint, buildFrame } from '../sim/blueprint';
 import type { Built } from './buildings';
-import { gusset, polar, shell, well } from './parts';
+import { fray, gusset, polar, shell, well } from './parts';
 import { lattice } from './skyline';
 
 const TAU = Math.PI * 2;
@@ -16,23 +16,26 @@ export const PLANT = { X: 20, N: -27, S: 4, core: { x: 0, z: -12, r: 6.5 }, stac
  */
 export function reactor(): Built {
   const bp = new Blueprint(), wear: Record<number, number> = {}, key: number[] = [], r = new Rng(4);
-  const G = 0xa8a499, D = 0x7d786e, h = 6.5, t = 0.9;
+  const G = 0xa8a499, h = 6.5, t = 0.9;
   const { X, N, S } = PLANT, dx = (X * 2) / 6;
 
   // ── 反应堆厂房：分块厚墙，每列残存的层数由南往北、由边往中间递减 ──
-  const W = new Map<string, number>();
+  const W = new Map<string, number>(), cuts: [number, number][] = [];
   const wall = (name: string, along: 'x' | 'z', c: number, from: number, step: number, tall: number[], th = t): void => {
     const top = Math.max(...tall);
     for (let k = 0; k < top; k++) tall.forEach((n, i) => {
       if (k >= n) return;
       const a = from + (i + 0.5) * step, y = h * (k + 0.5), ax = along === 'x', x = ax ? a : c, z = ax ? c : a, edge = k >= n - 1;
-      const id = bp.box('wall', 'concrete', x, y, z, ax ? step - 0.02 : th, h, ax ? th : step - 0.02, { tint: edge ? D : (i + k) % 2 ? G : 0xb0aca1, skin: edge || r.next() < 0.18 ? 'burnt' : undefined });
+      const id = bp.box('wall', 'concrete', x, y, z, ax ? step - 0.02 : th, h, ax ? th : step - 0.02, { tint: edge ? 0x9a958a : (i + k) % 2 ? G : 0xb0aca1, skin: 'formchar' });
       W.set(`${name}${i}-${k}`, id);
       const lo = W.get(`${name}${i}-${k - 1}`), side = W.get(`${name}${i - 1}-${k}`);
       if (k === 0) bp.connect(id, -1, v3(x, 0, z), v3(0, -1, 0), ax ? step : th, ax ? th : step, { t1: v3(1, 0, 0), cls: 'main:wallfoot' });
       else if (lo !== undefined) bp.connect(lo, id, v3(x, h * k, z), v3(0, 1, 0), ax ? step : th, ax ? th : step, { t1: v3(1, 0, 0), cls: 'main:wallseam' });
       if (side !== undefined) bp.connect(side, id, v3(ax ? a - step / 2 : c, y, ax ? c : a - step / 2), v3(ax ? 1 : 0, 0, ax ? 0 : 1), h, th, { t1: v3(0, 1, 0), cls: 'main:wallseam' });
       if (edge) wear[id] = r.range(0.05, 0.35);
+      // 断边：顶上没有了、或旁边那列矮一截的，边缘参差、钢筋外露
+      const gone = (j: number): boolean => j >= 0 && j < tall.length && tall[j] <= k;
+      cuts.push([id, (edge && n < 7 ? 1 : 0) | (gone(i - 1) ? 4 : 0) | (gone(i + 1) ? 8 : 0)]);
       if (k === 0) key.push(id);
     });
   };
@@ -47,6 +50,7 @@ export function reactor(): Built {
   wall('q', 'z', Q, e0, ez, [2, 3, 5, 5, 6], 0.7);
   const tie = (a: string, b: string, x: number, z: number, s: number, th: number): void => { for (let k = 0; k < 7; k++) { const p = W.get(`${a}-${k}`), q = W.get(`${b}-${k}`); if (p !== undefined && q !== undefined) bp.connect(p, q, v3(x, h * (k + 0.5), z), v3(0, 0, s), th, h, { t1: v3(1, 0, 0), cls: 'main:wallseam' }); } };
   for (const [n, x, nx, th] of [['w', -X + t / 2, 0, t], ['e', X - t / 2, 5, t], ['p', -Q, 1, 0.7], ['q', Q, 4, 0.7]] as const) { tie(`${n}4`, `s${nx}`, x, S - t / 2, 1, th); tie(`${n}0`, `n${nx}`, x, N + t / 2, -1, th); }
+  for (const [id, c] of cuts) fray(bp, id, c, () => r.next());
   // 两侧的泵房、汽鼓间楼板：北端几块已经没了，断面露在外面
   const floors: number[] = [];
   for (const [a, b, s] of [['w', 'p', -1], ['e', 'q', 1]] as const) for (let i = 0; i < 5; i++) for (let k = 0; k < 6; k++) {
@@ -65,13 +69,13 @@ export function reactor(): Built {
     for (let k = 0; k < 4; k++) { const id = lattice(bp, 'beam', at(k / 4), at((k + 1) / 4), 1.15, 0x6b4a3a); if (k) bp.connect(row[k - 1], id, at(k / 4), v3(q.x - p.x, q.y - p.y, 0), 1.1, 1.1, { cls: 'main:truss' }); row.push(id); }
     bp.connect(a, row[0], v3(p.x, h * 7, z), v3(0, 1, 0), 0.9, 1, { cls: 'main:truss' }); bp.connect(b, row[3], v3(q.x, h * 6, z), v3(0, 1, 0), 0.9, 1, { cls: 'main:truss' }); truss.push(row);
   }
-  for (const k of [0, 1, 3]) { const A = bp.members[truss[0][k]], B = bp.members[truss[1][k]], tilt = Math.atan2(-h, X * 2 - t), id = bp.box('roof', 'steel', (A.pos.x + B.pos.x) / 2, A.pos.y + 0.72, (A.pos.z + B.pos.z) / 2, 9.2, 0.14, ez + 1.2, { q: qAxis(v3(0, 0, 1), tilt), skin: 'burnt', tint: 0x6e5d50 }); for (const m of [A, B]) bp.connect(m === A ? truss[0][k] : truss[1][k], id, v3(m.pos.x, m.pos.y + 0.62, m.pos.z), v3(0, 1, 0), 6, 0.3, { t1: v3(1, 0, 0), cls: 'main:sheet' }); sheets.push(id); }
+  for (const k of [0, 1, 3]) { const A = bp.members[truss[0][k]], B = bp.members[truss[1][k]], tilt = Math.atan2(-h, X * 2 - t), id = bp.box('roof', 'steel', (A.pos.x + B.pos.x) / 2, A.pos.y + 0.72, (A.pos.z + B.pos.z) / 2, 9.2, 0.14, ez + 1.2, { q: qAxis(v3(0, 0, 1), tilt), skin: 'char', tint: 0x6e5d50 }); for (const m of [A, B]) bp.connect(m === A ? truss[0][k] : truss[1][k], id, v3(m.pos.x, m.pos.y + 0.62, m.pos.z), v3(0, 1, 0), 6, 0.3, { t1: v3(1, 0, 0), cls: 'main:sheet' }); sheets.push(id); }
 
   // ── 除氧间：四层框架，东半边烧过 ──
   const bay = (PLANT.hall.x * 2) / 8, cx = Array.from({ length: 9 }, (_, i) => -PLANT.hall.x + i * bay), Z0 = PLANT.hall.z0;
   const F = buildFrame(bp, {
     x: 0, z: 0, xs: cx, zs: [5.7, Z0], floors: 4, h, col: 1.0, beamW: 0.5, beamH: 0.9, slabT: 0.3, colMat: 'concrete', beamMat: 'concrete', tint: 0xa5a196,
-    facade: (fl, side, b) => (side === 'z+' && fl === 3 && (b * 7) % 5 !== 1 ? { mat: 'panel', skin: 'window', tint: 0xb9b8ae } : side === 'z-' && fl > 1 && (b < 2 || b > 6) && (b + fl) % 3 ? { mat: 'panel', tint: 0x9f9c92 } : side[0] === 'x' && fl > 0 && (fl + (side === 'x+' ? 1 : 0)) % 3 ? { mat: 'panel', skin: 'window', tint: 0xb3b1a7 } : null),
+    facade: (fl, side, b) => (side === 'z+' && fl === 3 && (b * 7) % 5 !== 1 ? { mat: 'panel', skin: 'strip', tint: 0xb9b8ae } : side === 'z-' && fl > 1 && (b < 2 || b > 6) && (b + fl) % 3 ? { mat: 'panel', tint: 0x9f9c92 } : side[0] === 'x' && fl > 0 && (fl + (side === 'x+' ? 1 : 0)) % 3 ? { mat: 'panel', skin: 'strip', tint: 0xb3b1a7 } : null),
   });
   F.cols[0].forEach((c, i) => { key.push(...c); if (i > 3 && i < 7) { wear[c[0]] = 0.15; wear[F.cols[2][i][0]] = 0.3; } });
 
@@ -94,14 +98,14 @@ export function reactor(): Built {
     // 檐口连系梁、吊车梁
     for (const [y, w] of [[eave - 0.5, 0.8], [11.2, 1.0]]) { const id = bp.box('beam', 'concrete', x, y, Z1, wd, w, 0.6, { tint: 0x9d998e }); for (const [j, s] of [[i, -1], [i + 1, 1]]) bp.connect(out[j], id, v3(x + (s * wd) / 2, y, Z1), v3(-s, 0, 0), w, 0.6, { t1: v3(0, 1, 0), cls: 'main:eave' }); }
     // 南立面：下面砖墙，上面一整条高窗
-    if (i !== 5) { const b = bp.box('infill', 'brick', x, 2, Z1, wd, 4, 0.34, { tint: 0xa58a72, skin: i === 4 || i === 6 ? 'burnt' : undefined }); bp.connect(b, -1, v3(x, 0, Z1), v3(0, -1, 0), wd, 0.34, { t1: v3(1, 0, 0), k: 0.05, cls: 'main:infill-ground' }); }
-    if (i !== 3 && i !== 5 && i !== 6) { const g = bp.box('infill', 'glass', x, 7.4, Z1, wd, 6.4, 0.14, { skin: 'curtain' }), e = bp.members.findIndex((m) => m.kind === 'beam' && m.pos.y === 11.2 && Math.abs(m.pos.x - x) < 0.01); bp.connect(e, g, v3(x, 10.65, Z1), v3(0, -1, 0), wd, 0.14, { t1: v3(1, 0, 0), k: 0.05, cls: 'main:glass' }); }
+    if (i !== 5) { const b = bp.box('infill', 'brick', x, 2, Z1, wd, 4, 0.34, { tint: 0xa58a72, skin: i === 4 || i === 6 ? 'char' : undefined }); bp.connect(b, -1, v3(x, 0, Z1), v3(0, -1, 0), wd, 0.34, { t1: v3(1, 0, 0), k: 0.05, cls: 'main:infill-ground' }); }
+    if (i !== 3 && i !== 5 && i !== 6) { const g = bp.box('infill', 'glass', x, 7.4, Z1, wd, 6.4, 0.14, { skin: 'sash' }), e = bp.members.findIndex((m) => m.kind === 'beam' && m.pos.y === 11.2 && Math.abs(m.pos.x - x) < 0.01); bp.connect(e, g, v3(x, 10.65, Z1), v3(0, -1, 0), wd, 0.14, { t1: v3(1, 0, 0), k: 0.05, cls: 'main:glass' }); }
     // 屋面板：横跨两榀屋架
     const L = rows[i], R = rows[i + 1];
     if (!L || !R) continue;
     for (let k = 0; k < 4; k++) {
       if ((i * 5 + k * 3) % 11 === 2 || (i === 4 && k < 2)) continue;
-      const half = k < 2 ? 0 : 1, m = bp.members[L[half]], z = Z0 + 0.5 + ((k + 0.5) * (Z1 - Z0 - 0.5)) / 4, y = m.pos.y + 0.6 - (z - m.pos.z) * (half ? 0.068 : 0.028), id = bp.box('roof', 'steel', x, y, z, bay - 0.04, 0.16, 5.2, { q: qAxis(v3(1, 0, 0), half ? 0.068 : 0.028), skin: (i + k) % 4 === 1 ? 'burnt' : 'sheet', tint: (i + k) % 4 === 1 ? 0x7a6a5c : 0x8b9698 });
+      const half = k < 2 ? 0 : 1, m = bp.members[L[half]], z = Z0 + 0.5 + ((k + 0.5) * (Z1 - Z0 - 0.5)) / 4, y = m.pos.y + 0.6 - (z - m.pos.z) * (half ? 0.068 : 0.028), id = bp.box('roof', 'steel', x, y, z, bay - 0.04, 0.16, 5.2, { q: qAxis(v3(1, 0, 0), half ? 0.068 : 0.028), skin: (i + k) % 4 === 1 ? 'char' : 'sheet', tint: (i + k) % 4 === 1 ? 0x7a6a5c : 0x8b9698 });
       for (const [j, s] of [[L[half], -1], [R[half], 1]]) bp.connect(j, id, v3(x + s * (bay / 2 - 0.25), y - 0.08, z), v3(0, 1, 0), 0.5, 4.5, { t1: v3(1, 0, 0), cls: 'main:sheet' });
       sheets.push(id);
     }
@@ -111,7 +115,7 @@ export function reactor(): Built {
   for (const i of [5, 6]) { const x = cx[i], p = v3(x + (i === 5 ? 0.6 : -0.9), 0.45, 15.5 + i), q = v3(x, 16.2, Z1 - 0.85), id = lattice(bp, 'beam', p, q, 0.95, 0x6b4a3a); bp.connect(id, -1, v3(p.x, 0, p.z), v3(0, -1, 0), 0.9, 0.9, { cls: 'main:fallen' }); bp.connect(id, out[i], v3(x, 16, Z1 - 0.55), v3(0, 0, 1), 0.8, 0.8, { cls: 'main:fallen' }); }
 
   // ── 通风楼与排气塔 ──
-  const { x: vx, z: vz } = PLANT.stack, V = well(bp, vx, vz, 6.2, h, 3, 0.7, 'vent', (k) => (k === 2 ? 0xa19d92 : 0xb3afa4), (k, i) => (k === 1 && i !== 2 ? 'window' : undefined)), vy = h * 3 + 0.9;
+  const { x: vx, z: vz } = PLANT.stack, V = well(bp, vx, vz, 6.2, h, 3, 0.7, 'vent', (k) => (k === 2 ? 0xa19d92 : 0xb3afa4), (k, i) => (k === 1 && i !== 2 ? 'strip' : 'form')), vy = h * 3 + 0.9;
   key.push(...V[0]);
   const deck = bp.box('slab', 'concrete', vx, vy - 0.45, vz, 13, 0.9, 13, { tint: 0x98948a });
   V[2].forEach((id) => { const m = bp.members[id]; bp.connect(id, deck, v3(m.pos.x, h * 3, m.pos.z), v3(0, 1, 0), m.half.x * 2, m.half.z * 2, { t1: v3(1, 0, 0), cls: 'main:vent' }); });

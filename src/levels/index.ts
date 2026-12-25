@@ -21,13 +21,13 @@ export interface ItemDef { id: string; name: string; value: number; pos: V3; clu
 export interface Zone { cx: number; cz: number; hx: number; hz: number }
 
 /** 实心土坡；rubble = 废墟瓦砾堆 */
-export interface Mound { x: number; z: number; rx: number; rz: number; h: number; rubble?: boolean }
+export interface Mound { x: number; z: number; rx: number; rz: number; h: number; rubble?: boolean; /** 淌出来的粮食：按安息角堆成锥 */ grain?: boolean }
 /** 坡面高度（0..1 倍 h），r 为到中心的归一化距离。画面与碰撞共用 */
-export const moundProfile = (r: number): number => Math.max(0, Math.min(1, (1 - r ** 3.2) * 1.12));
+export const moundProfile = (r: number, grain = false): number => (grain ? Math.max(0, 1 - Math.sqrt(r * r + 0.012) + 0.11 * (1 - r)) : Math.max(0, Math.min(1, (1 - r ** 3.2) * 1.12)));
 
 export function moundHull(m: Mound): Float32Array {
   const out: number[] = [];
-  for (const r of [1, 0.94, 0.84, 0.7, 0.5, 0.25]) for (let i = 0; i < 20; i++) { const a = (i / 20) * Math.PI * 2; out.push(m.x + Math.cos(a) * r * m.rx, moundProfile(r) * m.h, m.z + Math.sin(a) * r * m.rz); }
+  for (const r of [1, 0.94, 0.84, 0.7, 0.5, 0.25]) for (let i = 0; i < 20; i++) { const a = (i / 20) * Math.PI * 2; out.push(m.x + Math.cos(a) * r * m.rx, moundProfile(r, m.grain) * m.h, m.z + Math.sin(a) * r * m.rz); }
   return new Float32Array(out);
 }
 

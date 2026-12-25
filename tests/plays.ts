@@ -36,7 +36,7 @@ export const PLAY: Record<string, (b: Bot) => void> = {
   tvtower: (b) => { for (const m of b.live(b.s.level.build().key)) b.charge(m, 4, 0, 1.4); b.s.detonate(); b.settle(40); },
   cablebridge: (b) => { for (const m of b.base('column')) b.charge(m, 4, near(m) < 16 ? 0 : 0.5, 1.6); b.s.detonate(); b.settle(30); drillUntil(b, () => b.base('column'), 0.77, 1.6); },
   dam: (b) => { for (const m of b.base('wall')) b.charge(m, 4, near(m) / 40, 1.8); b.s.detonate(); b.settle(30); drillUntil(b, () => b.base('wall'), 0.77, 1.8); },
-  silo: (b) => { for (const m of b.base('ring').filter((m) => m.def.pos.z < 1)) b.charge(m, 3, 0, 1.4); b.s.detonate(); b.settle(30); drillUntil(b, () => [...b.base('ring'), ...b.base('wall')].sort((p, q) => p.def.pos.z - q.def.pos.z), 0.82, 1.4); },
+  silo: (b) => { for (const m of b.base('ring').filter((m) => m.def.pos.z < 0.8)) b.charge(m, 3, 0, 1.3); b.s.detonate(); b.settle(30); drillUntil(b, () => [...b.base('ring'), ...b.base('wall')].sort((p, q) => p.def.pos.z - q.def.pos.z), 0.82, 1.4); },
   burnt: (b) => { for (const m of b.base('column')) b.charge(m, 3, 0, 1.4); b.s.detonate(); b.settle(25); drillUntil(b, () => [...b.base('column'), ...b.base('infill')], 0.87); },
   quake: (b) => { for (const m of b.base('column')) b.charge(m, 3, Math.abs(m.def.pos.x) < 5 ? 0 : 0.4); b.s.detonate(); b.settle(30); },
   reactor: (b) => { for (const m of [...b.base('wall'), ...b.base('column')].filter((m) => near(m, 0, -12) > 11)) b.charge(m, 4, m.def.pos.x > 22 ? 0 : 1, 1.5); b.s.detonate(); b.settle(40); drillUntil(b, () => [...b.base('column'), ...b.base('wall')], 0.72); },

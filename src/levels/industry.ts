@@ -1,7 +1,7 @@
-import { type V3, v3 } from '../core/math';
+import { Rng, type V3, v3 } from '../core/math';
 import { Blueprint } from '../sim/blueprint';
 import type { Built } from './buildings';
-import { block, grow, gusset, lean, polar, shell, well, yaw } from './parts';
+import { block, fray, frayHoles, grow, gusset, lean, polar, shell, well, yaw } from './parts';
 import { lattice } from './skyline';
 
 const TAU = Math.PI * 2;
@@ -202,32 +202,59 @@ export function windTurbine(): Built {
   return { bp, key, minor: [bp.members.length - 1].filter(() => false).concat(S[13][7]), targets: { 'tower-foot': 0.36, 'tower-seam': 0.16, 'tower-hoop': 0.16, yaw: 0.25, hub: 0.25, blade: 0.3 } };
 }
 
-/** 粮仓：四座混凝土筒仓连成一排，顶上一条输送廊 */
+/**
+ * 粮库：四座滑模筒仓一字排开、几乎相贴，东头是工作塔，顶上一条轻钢输送廊。
+ * 底层是一圈支墩，车从墩子之间开进去，在仓底的钢漏斗下面接粮。
+ * 粉尘爆炸从工作塔和东头那座仓里炸出来：仓顶掀没了，朝南的筒壁炸开一个大口子，廊子东段只剩骨架，工作塔上面两层的墙也飞了；整排往北歪了两度，背着磨坊的方向。
+ */
 export function silos(): Built {
-  const bp = new Blueprint(), key: number[] = [], H = 15, r = 2.5, tops: number[] = [], wear: Record<number, number> = {};
+  const bp = new Blueprint(), key: number[] = [], H = 15, r = 2.5, tops: number[] = [], wear: Record<number, number> = {}, rng = new Rng(15), rnd = (): number => rng.next();
+  const rings: number[][][] = [], HOLE = [[], [], [], [3], [2, 3, 4], [1, 2, 3, 4], [2, 3], [3, 4]]; // 每圈缺哪几块
+  let broken: number[][] = [];
   for (let n = 0; n < 4; n++) {
-    const x = -8.1 + n * 5.4, S = shell(bp, { x, N: 12, ys: steps(0, H, 8), R: () => r, t: 0.24, mat: 'concrete', tint: (k) => (n === 3 ? 0xa39b8c : k === 7 ? 0xbdb6a6 : 0xc9c2b2), name: 'silo', skin: n === 3 ? 'burnt' : undefined,
-      // 东头那座被粉尘爆炸掀开了朝南的半边
-      skip: (k, i) => n === 3 && ((k >= 3 && k < 7 && i >= 1 && i <= 4) || (k === 2 && (i === 2 || i === 3)) || (k === 6 && i === 0)) });
-    tops.push(lid(bp, S[7], x, 0, r + 0.1, H, 0.3, 'concrete', 0xb3ad9f, 'silo'));
-    S[0].forEach((id, i) => { if (Math.sin((TAU * (i + 0.5)) / 12) > -0.4) key.push(id); });
-    if (n === 3) for (const id of [...S[2], ...S[3], ...S[4], ...S[5]]) if (id >= 0) wear[id] = 0.12;
+    const x = -8.1 + n * 5.4, last = n === 3, S = shell(bp, { x, N: 12, ys: steps(0, H, 8), R: () => r, t: 0.24, mat: 'concrete', tint: () => (last ? 0xaaa496 : [0xb9b4a6, 0xb4afa2, 0xbbb6a9][n]), name: 'silo',
+      skin: last ? 'slipchar' : 'slip', skip: (k, i) => (k ? last && HOLE[k].includes(i) : i % 2 === 1) });
+    if (!last) tops.push(lid(bp, S[7], x, 0, r + 0.1, H, 0.3, 'concrete', 0xa39d90, 'silo'));
+    S[0].forEach((id, i) => { if (id >= 0 && Math.sin((TAU * (i + 0.5)) / 12) < 0.3) key.push(id); });
+    rings.push(S);
+    if (last) { for (const id of [...S[2], ...S[3], ...S[4], ...S[5], ...S[6], ...S[7]]) if (id >= 0) wear[id] = 0.12; broken = S; }
     if (n === 1) S.forEach((ring, k) => bp.decor.push({ kind: 'ladder', member: ring[2], x, y: (H * k) / 8, z: r + 0.18, sy: H / 8 }));
   }
-  // 输送廊
+  // 输送廊：西边两跨完整，第三跨掀了屋面和南墙，再往东断在半空
   const g: number[] = [];
-  for (let k = 0; k < 4; k++) {
-    const x = -8.1 + k * 5.4, f = bp.box('slab', 'steel', x, H + 0.4, 0, 5.38, 0.16, 2.6, { tint: 0x7c8286 });
-    bp.connect(tops[k], f, v3(x, H + 0.3, 0), v3(0, 1, 0), 3, 2.4, { t1: v3(1, 0, 0), cls: 'main:gallery' });
-    for (const s of [-1, 1]) { const w = bp.box('wall', 'steel', x, H + 1.55, s * 1.24, 5.36, 2.1, 0.1, { skin: 'sheet', tint: 0x8fa2a6 }); bp.connect(f, w, v3(x, H + 0.48, s * 1.24), v3(0, 1, 0), 5, 0.1, { t1: v3(1, 0, 0), cls: 'main:gallery' }); g.push(w); }
-    const t = bp.box('roof', 'steel', x, H + 2.66, 0, 5.38, 0.12, 2.8, { skin: 'sheet', tint: 0x7a8c92 }); for (const w of g.slice(-2)) bp.connect(w, t, v3(x, H + 2.6, bp.members[w].pos.z), v3(0, 1, 0), 5, 0.1, { t1: v3(1, 0, 0), cls: 'main:gallery' });
+  for (let k = 0; k < 3; k++) {
+    const x = -8.1 + k * 5.4, f = bp.box('slab', 'steel', x, H + 0.4, 0, 5.38, 0.16, 2.2, { tint: 0x6f7577 });
+    bp.connect(tops[k], f, v3(x, H + 0.3, 0), v3(0, 1, 0), 3, 2, { t1: v3(1, 0, 0), cls: 'main:gallery' });
+    const w = k < 2 ? [-1, 1] : [-1], side = w.map((s) => { const id = bp.box('wall', 'steel', x, H + 1.35, s * 1.04, 5.36, 1.7, 0.08, { skin: k === 2 ? 'char' : 'sheet', tint: 0xa7aba4 }); bp.connect(f, id, v3(x, H + 0.48, s * 1.04), v3(0, 1, 0), 5, 0.1, { t1: v3(1, 0, 0), cls: 'main:gallery' }); g.push(id); return id; });
+    if (k < 2) { const t = bp.box('roof', 'steel', x, H + 2.25, 0, 5.38, 0.1, 2.36, { skin: 'sheet', tint: 0x8b918d }); for (const id of side) bp.connect(id, t, v3(x, H + 2.2, bp.members[id].pos.z), v3(0, 1, 0), 5, 0.1, { t1: v3(1, 0, 0), cls: 'main:gallery' }); }
+    else for (const u of [-1.9, 0.1, 2.1]) { const id = bp.rod('post', 'steel', v3(x + u, H + 0.48, 0.98), v3(x + u * 1.12, H + 1.7 + 0.15 * u, 0.98 + 0.08 * u), 0.09, 0.09, { tint: 0x6b4a3a }); bp.connect(f, id, v3(x + u, H + 0.48, 0.98), v3(0, 1, 0), 0.1, 0.1, { cls: 'main:gallery' }); } // 掀掉外皮、被气浪推歪的立柱
   }
-  // 端头提升塔：四片墙围成的井道
-  const LX = 12.6, lift = well(bp, LX, 0, 1.3, 3, 6, 0.22, 'lift', () => 0xb9b3a6);
-  const cap = bp.box('roof', 'concrete', LX, 18.1, 0, 2.9, 0.2, 2.9, { tint: 0xa9a396 });
-  for (const id of lift[5]) { const m = bp.members[id]; bp.connect(id, cap, v3(m.pos.x, 18, m.pos.z), v3(0, 1, 0), m.half.x * 2, m.half.z * 2, { t1: v3(1, 0, 0), cls: 'main:lift' }); }
-  key.push(lift[0][0], lift[0][1], lift[0][3]);
+  // 工作塔：提升机、秤和清理设备都在里头，七层
+  const LX = 12.7, HW = 2.0, LV = 3.05, F = 7, T = 0.2, blown = (k: number, i: number): boolean => (k === 5 && i === 1) || (k === 6 && (i === 1 || i === 2));
+  const lift = well(bp, LX, 0, HW, LV, F, T, 'lift', (k) => (k % 2 ? 0xaea99c : 0xb3aea1), (k, i) => (k >= 3 ? 'formchar' : k > 0 && i !== 2 && (k + i) % 2 ? 'strip' : 'form'), blown);
+  const deck = (k: number, th: number, tint: number): number => {
+    const y = k * LV, top = k === F, id = bp.box(top ? 'roof' : 'slab', 'concrete', LX, top ? y + th / 2 : y - th / 2, 0, top ? HW * 2 + 0.2 : HW * 2 - T * 2 - 0.02, th, top ? HW * 2 + 0.2 : HW * 2 - T * 2 - 0.02, { tint });
+    lift[k - 1].forEach((w, i) => { if (w < 0) return; const m = bp.members[w], nx = [1, 0, -1, 0][i], nz = [0, 1, 0, -1][i], q = HW - T;
+      if (top) bp.connect(w, id, v3(m.pos.x, y, m.pos.z), v3(0, 1, 0), m.half.x * 2, m.half.z * 2, { t1: v3(1, 0, 0), cls: 'main:lift' });
+      else bp.connect(w, id, v3(LX + nx * q, y - th / 2, nz * q), v3(-nx, 0, -nz), nx ? th : q * 1.9, nx ? q * 1.9 : th, { t1: v3(0, 1, 0), cls: 'main:liftfloor' }); });
+    return id;
+  };
+  const cap = deck(F, 0.16, 0x9c968a);
+  deck(6, 0.14, 0x8f897d); deck(5, 0.14, 0x948e82);
+  key.push(lift[0][0], lift[0][2], lift[0][3]);
   grow(bp, 1.9);
-  block(bp, { x: 6, z: 27, w: 18, d: 8, floors: 2, h: 3.4, mat: 'brick', tint: 0xb67f5e, group: 'mill' });
-  return { bp, key, minor: [g[0]], wear, targets: { 'silo-foot': 0.16, 'silo-seam': 0.16, 'silo-hoop': 0.16, 'silo-lid': 0.2, gallery: 0.2, lift: 0.16, liftfoot: 0.16, liftedge: 0.2 } };
+  frayHoles(bp, broken, rnd, true);
+  lift.forEach((row, k) => row.forEach((id, i) => { if (id < 0) return; const gone = (a: number, b: number): boolean => a < F && b >= 0 && lift[a]?.[(b + 4) % 4] < 0; if (gone(k + 1, i)) fray(bp, id, 1, rnd); }));
+  // 设备：仓底出粮门、溜管、除尘器、通风百叶、大门
+  const R = r * 1.9, D = bp.decor;
+  for (let n = 0; n < 4; n++) D.push({ kind: 'hopper', member: rings[n][1][8], x: (-8.1 + n * 5.4) * 1.9, y: (H * 1.9) / 8 + 0.1, z: 0 });
+  const lx = LX * 1.9, lw = HW * 1.9 + 0.01, lh = LV * 1.9;
+  D.push({ kind: 'gate', member: lift[0][1], x: lx, y: 0, z: lw, sx: 3.2, sy: 3.7, sz: 1.2 }, { kind: 'cyclone', member: cap, x: lx + 1.6, y: F * lh + 0.3, z: 1.2, ry: 0.5 }, { kind: 'rail', member: cap, x: lx, y: F * lh + 0.3, z: lw - 0.1, sx: HW * 3.8 }, { kind: 'rail', member: cap, x: lx, y: F * lh + 0.3, z: -lw + 0.1, sx: HW * 3.8 }, { kind: 'rail', member: cap, x: lx + lw - 0.1, y: F * lh + 0.3, z: 0, ry: Math.PI / 2, sx: HW * 3.8 });
+  // 筒身上刷的库名，第四个字跟筒壁一起炸没了
+  for (let n = 0; n < 3; n++) { const a = (TAU * 3.5) / 12, cx = (-8.1 + n * 5.4) * 1.9; D.push({ kind: (['mark0', 'mark1', 'mark2'] as const)[n], member: rings[n][5][3], x: cx + Math.cos(a) * R, y: (5.5 * H * 1.9) / 8, z: Math.sin(a) * R, ry: Math.PI / 2 - a }); }
+  for (let k = 0; k < 5; k++) D.push({ kind: 'spout', member: lift[k][1], x: lx + 2.9, y: k * lh, z: lw + 0.28, sy: lh, sx: 1.2, sz: 1.2 }, { kind: 'louver', member: lift[k][0], x: lx + lw, y: (k + 0.62) * lh, z: k % 2 ? -1.8 : 1.6, ry: Math.PI / 2, sx: 1.5, sy: 1.2 });
+  for (let n = 0; n < 3; n++) for (let k = 0; k < 6; k++) { const a = -0.9 + (k / 6) * TAU, m = (-8.1 + n * 5.4) * 1.9, q = R + 0.02; D.push({ kind: 'rail', member: tops[n], x: m + Math.cos(a) * q * 0.866, y: H * 1.9 + 0.57, z: Math.sin(a) * q * 0.866, ry: Math.PI / 2 - a, sx: q }); }
+  lean(bp, 0.035, -Math.PI / 2);
+  block(bp, { x: 6, z: 31, w: 18, d: 8, floors: 2, h: 3.4, mat: 'brick', tint: 0xb67f5e, group: 'mill' });
+  return { bp, key, minor: [g[0]], wear, targets: { 'silo-foot': 0.16, 'silo-seam': 0.16, 'silo-hoop': 0.16, 'silo-lid': 0.2, gallery: 0.2, lift: 0.16, liftfoot: 0.16, liftedge: 0.2, liftfloor: 0.2 } };
 }
